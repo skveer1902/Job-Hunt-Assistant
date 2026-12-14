@@ -11,7 +11,7 @@ application in SQLite and drafts a tailored cover letter that **you approve befo
 Built with Python, the [Model Context Protocol](https://modelcontextprotocol.io), the
 Claude Agent SDK and the Claude API.
 
-> **Demo:** _add a short GIF here_ (`docs/demo.gif`) of `jobhunt chat <job-url>` running.
+![Job board](docs/ui-board.png)
 
 ## Features
 
@@ -24,7 +24,9 @@ Claude Agent SDK and the Claude API.
   (saved, applied, interviewing, offer, rejected, withdrawn).
 - **Draft cover letters** with Claude, using only facts from your CV. Drafts stay *pending*
   until you approve or edit them, and only then are written to `letters/`.
-- **Two ways to use it:** a terminal agent (Claude Agent SDK), or plug the MCP server into
+- **A dark-themed web interface** with a board of job cards by stage, match-score rings,
+  skill gaps at a glance, drag and drop between stages, notes, history and cover-letter review.
+- **Or skip the interface:** a terminal agent (Claude Agent SDK), or plug the MCP server into
   Claude Desktop or any other MCP client.
 
 ## Architecture
@@ -39,6 +41,8 @@ src/job_hunt_assistant/
 ├── matcher.py       Skill extraction and CV scoring
 ├── cover_letter.py  Claude API call with an anti-fabrication prompt
 ├── db.py            SQLite store: applications, status history, letters
+├── web.py           FastAPI JSON API for the web interface (local-only)
+├── static/index.html  The web interface: plain HTML, CSS and JavaScript, no build step
 ├── agent.py         Claude Agent SDK client with a human-approval gate
 ├── cli.py           `jobhunt` command
 ├── config.py        Settings from environment / .env, logging to stderr
@@ -63,8 +67,8 @@ src/job_hunt_assistant/
 Requires Python 3.10+ and an [Anthropic API key](https://console.anthropic.com/).
 
 **Quickest on Windows:** double-click `setup.bat`. It checks Python, installs everything, asks for your
-API key (hidden input, saved only to `.env`), opens your CV in Notepad and starts the assistant.
-After that, double-click `start.bat` to chat.
+API key (hidden input, saved only to `.env`), opens your CV in Notepad and opens the app in your browser.
+After that, double-click `start.bat` (web interface) or `chat.bat` (terminal chat).
 
 **Or by hand:**
 
@@ -92,7 +96,27 @@ Your `.env`, CV, database and letters are in `.gitignore`, so they never get com
 
 ## Usage
 
-### 1. Terminal agent
+### 1. Web interface
+
+```bash
+jobhunt ui          # opens http://127.0.0.1:8765
+```
+
+- **Add a job** from a link (or paste the description if the site needs JavaScript). You see the
+  match score and skill gaps before deciding to save it.
+- **Board:** one column per stage. Each card shows the company, role, location, a match-score
+  ring (green 75+, amber 50 to 74, red below 50), your matching skills and what's missing.
+  Drag a card to change its stage, or search by company, role or skill.
+- **Details:** click a card for the full match summary, stage buttons, notes, the history of
+  stage changes, and cover letters. Drafts are editable and saved only when you approve them.
+
+![Job details](docs/ui-details.png)
+
+The server listens on `127.0.0.1` only and rejects requests whose `Host` isn't local, so the
+app isn't exposed to your network and other websites can't call it through your browser.
+Everything scraped from job pages is escaped before it's shown.
+
+### 2. Terminal agent
 
 ```bash
 jobhunt chat "https://boards.example.com/jobs/12345"
@@ -105,7 +129,7 @@ the app asks **you** `Save cover letter draft 1 as final? [y/N]`.
 The agent can only use the job hunt tools: built-in tools such as the shell and file editing
 are turned off, and any other tool call is denied.
 
-### 2. Claude Desktop (or another MCP client)
+### 3. Claude Desktop (or another MCP client)
 
 Add this to `claude_desktop_config.json`
 (Windows: `%APPDATA%\Claude\claude_desktop_config.json`), using your own paths:
@@ -129,7 +153,7 @@ Add this to `claude_desktop_config.json`
 
 Restart Claude Desktop and ask: *"Check this job against my CV and track it: &lt;url&gt;"*.
 
-### 3. Plain commands
+### 4. Plain commands
 
 ```bash
 jobhunt list                       # all applications with counts
@@ -157,8 +181,8 @@ jobhunt letters approve 2
 pytest --cov=job_hunt_assistant
 ```
 
-54 tests cover the database, URL safety rules, HTML parsing, scoring, the approval flow,
-the CLI, the agent's permission rules, and an end-to-end test that starts the real MCP server
+63 tests cover the database, URL safety rules, HTML parsing, scoring, the approval flow,
+the CLI, the web API (including the local-only check), the agent's permission rules, and an end-to-end test that starts the real MCP server
 and calls it over stdio. No test touches the network or the real Claude API (they use
 `httpx.MockTransport` and a fake client). GitHub Actions runs them on every push.
 

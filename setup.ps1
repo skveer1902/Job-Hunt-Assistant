@@ -65,14 +65,10 @@ Step "Running the tests"
 if ($LASTEXITCODE -ne 0) { Write-Host "Some tests failed; the app may still work." -ForegroundColor Yellow }
 
 # 6. Start
-$hasKey = (Get-Content ".env" -Raw) -notmatch "your-key-here"
-if ($hasKey) {
-    Step "Starting the assistant"
-    Write-Host "Paste a job posting link, or ask for your applications. Type 'exit' to quit."
-    Write-Host "Next time, just double-click start.bat."
-    & (Join-Path $PSScriptRoot ".venv\Scripts\jobhunt.exe") chat
-} else {
-    Step "Setup finished"
-    Write-Host "Add your API key to .env, then double-click start.bat to chat." -ForegroundColor Yellow
-    & (Join-Path $PSScriptRoot ".venv\Scripts\jobhunt.exe") list
+Step "Opening Job Hunt Assistant in your browser"
+Write-Host "Keep this window open while you use it. Next time, just double-click start.bat."
+Write-Host "Prefer the terminal? Double-click chat.bat."
+if ((Get-Content ".env" -Raw) -match "your-key-here") {
+    Write-Host "Cover letters need your API key: add it to .env, then restart." -ForegroundColor Yellow
 }
+& (Join-Path $PSScriptRoot ".venv\Scripts\jobhunt.exe") ui

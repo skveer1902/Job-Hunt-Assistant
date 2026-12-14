@@ -64,8 +64,25 @@ class JobHuntTools:
     # --- tool 3 -----------------------------------------------------------
     def save_application(self, company: str, title: str, url: str | None = None,
                          status: str = "saved", match_score: int | None = None,
-                         notes: str | None = None) -> dict[str, Any]:
-        return self.store.save_application(company, title, url, status, match_score, notes)
+                         notes: str | None = None, location: str | None = None,
+                         description: str | None = None,
+                         match: dict | None = None) -> dict[str, Any]:
+        return self.store.save_application(company, title, url, status, match_score, notes,
+                                           location, description, match)
+
+    def analyze(self, url: str | None = None, company: str | None = None, title: str | None = None,
+                text: str | None = None) -> dict[str, Any]:
+        """Fetch (or take pasted text for) a posting and score it, without saving."""
+        if url and not text:
+            job = self.fetch_job_posting(url)
+        else:
+            if not text or not text.strip():
+                raise InvalidInputError("Paste the job description, or give a link.")
+            job = {"url": url or None, "title": title, "company": company,
+                   "location": None, "text": text.strip(), "truncated": False}
+        job["title"] = title or job.get("title")
+        job["company"] = company or job.get("company")
+        return {"job": job, "match": self.score_cv_match(job["text"])}
 
     def update_application_status(self, application_id: int, status: str,
                                   notes: str | None = None) -> dict[str, Any]:

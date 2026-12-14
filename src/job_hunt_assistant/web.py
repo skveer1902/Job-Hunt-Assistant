@@ -1,0 +1,153 @@
+"""Local web interface: a small JSON API plus one static page.
+
+Start it with `jobhunt ui`. It listens on 127.0.0.1 only, and rejects requests
+whose Host header isn't local, so other websites can't reach it through your
+browser (DNS rebinding) and nothing is exposed to your network.
+"""
+
+from __future__ import annotations
+
+import logging
+from importlib import resources
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel, Field
+
+from .db import STATUSES
+from .errors import ConfigError, JobHuntError, NotFoundError
+from .tools import JobHuntTools
+
+log = logging.getLogger(__name__)
+
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+
+
+class AnalyzeIn(BaseModel):
+    url: str | None = None
+    company: str | None = None
+    title: str | None = None
+    text: str | None = None
+
+
+class ApplicationIn(BaseModel):
+    company: str
+    title: str
+    url: str | None = None
+    status: str = "saved"
+    match_score: int | None = None
+    notes: str | None = None
+    location: str | None = None
+    description: str | None = None
+    match: dict | None = None
+
+
+class ApplicationPatch(BaseModel):
+    status: str | None = None
+    notes: str | None = None
+
+
+class DraftIn(BaseModel):
+    tone: str = Field(default="professional and warm", max_length=80)
+
+
+class ApproveIn(BaseModel):
+    edited_body: str | None = None
+
+
+def create_app(tools: JobHuntTools, has_api_key: bool,
+               allowed_hosts: set[str] | None = None) -> FastAPI:
+    app = FastAPI(title="Job Hunt Assistant", docs_url=None, redoc_url=None)
+    hosts = allowed_hosts or LOCAL_HOSTS
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):
+        host = (request.headers.get("host") or "").rsplit(":", 1)[0].lower()
+        if host.startswith("[") and "]" in host:
+            host = host[: host.index("]") + 1]
+        if host not in hosts:
+            return JSONResponse({"error": "This app only accepts local requests."}, status_code=403)
+        return await call_next(request)
+
+    @app.exception_handler(JobHuntError)
+    async def job_hunt_error(request: Request, exc: JobHuntError):
+        code = 404 if isinstance(exc, NotFoundError) else 400
+        return JSONResponse({"error": str(exc)}, status_code=code)
+
+    @app.get("/", response_class=HTMLResponse)
+    def index() -> str:
+        return resources.files("job_hunt_assistant").joinpath("static/index.html").read_text("utf-8")
+
+    @app.get("/api/status")
+    def status() -> dict[str, Any]:
+        try:
+            tools._cv()
+            has_cv = True
+        except ConfigError:
+            has_cv = False
+        return {"has_api_key": has_api_key, "has_cv": has_cv, "statuses": list(STATUSES)}
+
+    @app.get("/api/applications")
+    def list_applications(status: str | None = None) -> dict[str, Any]:
+        return tools.list_applications(status)
+
+    @app.get("/api/applications/{app_id}")
+    def get_application(app_id: int) -> dict[str, Any]:
+        app_ = tools.store.get_application(app_id)
+        app_["letters"] = tools.store.list_letters(application_id=app_id)
+        return app_
+
+    @app.post("/api/analyze")
+    def analyze(body: AnalyzeIn) -> dict[str, Any]:
+        return tools.analyze(body.url, body.company, body.title, body.text)
+
+    @app.post("/api/applications")
+    def save_application(body: ApplicationIn) -> dict[str, Any]:
+        return tools.save_application(**body.model_dump())
+
+    @app.patch("/api/applications/{app_id}")
+    def update_application(app_id: int, body: ApplicationPatch) -> dict[str, Any]:
+        result = tools.store.get_application(app_id)
+        if body.notes is not None:
+            result = tools.store.update_notes(app_id, body.notes)
+        if body.status and body.status != result["status"]:
+            result = tools.update_application_status(app_id, body.status)
+        return result
+
+    @app.delete("/api/applications/{app_id}")
+    def delete_application(app_id: int) -> dict[str, Any]:
+        tools.store.delete_application(app_id)
+        return {"deleted": app_id}
+
+    @app.post("/api/applications/{app_id}/letters")
+    def draft_letter(app_id: int, body: DraftIn) -> dict[str, Any]:
+        app_ = tools.store.get_application(app_id)
+        description = app_.get("description") or app_.get("notes") or ""
+        if not description.strip():
+            raise JobHuntError("This job has no saved description to write a letter from.")
+        return tools.draft_cover_letter(app_["company"], app_["title"], description,
+                                        application_id=app_id, tone=body.tone)
+
+    @app.post("/api/letters/{draft_id}/approve")
+    def approve_letter(draft_id: int, body: ApproveIn) -> dict[str, Any]:
+        return tools.approve_cover_letter(draft_id, body.edited_body)
+
+    @app.post("/api/letters/{draft_id}/reject")
+    def reject_letter(draft_id: int) -> dict[str, Any]:
+        return tools.reject_cover_letter(draft_id)
+
+    return app
+
+
+def run(tools: JobHuntTools, has_api_key: bool, port: int = 8765, open_browser: bool = True) -> None:
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    url = f"http://127.0.0.1:{port}"
+    if open_browser:
+        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+    print(f"Job Hunt Assistant is running at {url}  (press Ctrl+C to stop)")
+    uvicorn.run(create_app(tools, has_api_key), host="127.0.0.1", port=port, log_level="warning")

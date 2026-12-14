@@ -30,6 +30,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("serve", help="run the MCP server (stdio), e.g. for Claude Desktop")
 
+    ui = sub.add_parser("ui", help="open the web interface in your browser")
+    ui.add_argument("--port", type=int, default=8765)
+    ui.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+
     c = sub.add_parser("chat", help="chat with the agent in your terminal")
     c.add_argument("prompt", nargs="?", help="optional first message, e.g. a job URL")
 
@@ -64,6 +68,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     tools = JobHuntTools.from_settings(settings)
+    if args.command == "ui":
+        from .web import run
+
+        run(tools, has_api_key=bool(settings.api_key), port=args.port, open_browser=not args.no_browser)
+        return 0
     try:
         if args.command == "list":
             data = tools.list_applications(args.status)

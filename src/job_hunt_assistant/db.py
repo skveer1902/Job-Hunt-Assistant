@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from contextlib import contextmanager
@@ -49,6 +50,13 @@ CREATE TABLE IF NOT EXISTS cover_letters (
 );
 """
 
+# Columns added after the first release. Older databases get them on startup.
+EXTRA_COLUMNS = {
+    "location": "TEXT",
+    "description": "TEXT",
+    "match_json": "TEXT",
+}
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -90,6 +98,10 @@ class ApplicationStore:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            existing = {r["name"] for r in conn.execute("PRAGMA table_info(applications)")}
+            for column, kind in EXTRA_COLUMNS.items():
+                if column not in existing:
+                    conn.execute(f"ALTER TABLE applications ADD COLUMN {column} {kind}")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -115,6 +127,9 @@ class ApplicationStore:
         status: str = "saved",
         match_score: int | None = None,
         notes: str | None = None,
+        location: str | None = None,
+        description: str | None = None,
+        match: dict | None = None,
     ) -> dict[str, Any]:
         """Insert an application, or update it if the same URL was saved before."""
         company = _require_text(company, "company")
@@ -122,6 +137,7 @@ class ApplicationStore:
         status = _check_status(status)
         match_score = _check_score(match_score)
         url = url.strip() if url and url.strip() else None
+        match_json = json.dumps(match) if match else None
         now = _now()
 
         with self._connect() as conn:
@@ -137,18 +153,23 @@ class ApplicationStore:
                     """UPDATE applications
                        SET company = ?, title = ?, status = ?,
                            match_score = COALESCE(?, match_score),
-                           notes = COALESCE(?, notes), updated_at = ?
+                           notes = COALESCE(?, notes), location = COALESCE(?, location),
+                           description = COALESCE(?, description),
+                           match_json = COALESCE(?, match_json), updated_at = ?
                        WHERE id = ?""",
-                    (company, title, status, match_score, notes, now, app_id),
+                    (company, title, status, match_score, notes, location, description,
+                     match_json, now, app_id),
                 )
                 created = False
                 status_changed = existing["status"] != status
             else:
                 cur = conn.execute(
                     """INSERT INTO applications
-                       (company, title, url, status, match_score, notes, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (company, title, url, status, match_score, notes, now, now),
+                       (company, title, url, status, match_score, notes, location, description,
+                        match_json, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (company, title, url, status, match_score, notes, location, description,
+                     match_json, now, now),
                 )
                 app_id = cur.lastrowid
                 created = True
@@ -196,7 +217,7 @@ class ApplicationStore:
                 "SELECT status, changed_at FROM status_history WHERE application_id = ? ORDER BY id",
                 (application_id,),
             ).fetchall()
-        app = dict(row)
+        app = _decode(row)
         app["history"] = [dict(h) for h in history]
         return app
 
@@ -208,7 +229,24 @@ class ApplicationStore:
             params = (_check_status(status),)
         query += " ORDER BY updated_at DESC, id DESC"
         with self._connect() as conn:
-            return [dict(r) for r in conn.execute(query, params).fetchall()]
+            return [_decode(r) for r in conn.execute(query, params).fetchall()]
+
+    def update_notes(self, application_id: int, notes: str) -> dict[str, Any]:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE applications SET notes = ?, updated_at = ? WHERE id = ?",
+                (notes, _now(), application_id),
+            )
+            if cur.rowcount == 0:
+                raise NotFoundError(f"No application with id {application_id}.")
+        return self.get_application(application_id)
+
+    def delete_application(self, application_id: int) -> None:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM applications WHERE id = ?", (application_id,))
+            if cur.rowcount == 0:
+                raise NotFoundError(f"No application with id {application_id}.")
+        log.info("Deleted application %s", application_id)
 
     def summary(self) -> dict[str, int]:
         with self._connect() as conn:
@@ -243,14 +281,20 @@ class ApplicationStore:
             raise NotFoundError(f"No cover letter draft with id {draft_id}.")
         return dict(row)
 
-    def list_letters(self, status: str | None = None) -> list[dict[str, Any]]:
-        query = "SELECT * FROM cover_letters"
-        params: tuple = ()
+    def list_letters(self, status: str | None = None,
+                     application_id: int | None = None) -> list[dict[str, Any]]:
+        clauses, params = [], []
         if status:
             if status not in LETTER_STATUSES:
                 raise InvalidInputError(f"Unknown letter status '{status}'.")
-            query += " WHERE status = ?"
-            params = (status,)
+            clauses.append("status = ?")
+            params.append(status)
+        if application_id is not None:
+            clauses.append("application_id = ?")
+            params.append(application_id)
+        query = "SELECT * FROM cover_letters"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
         with self._connect() as conn:
             return [dict(r) for r in conn.execute(query + " ORDER BY id DESC", params).fetchall()]
 
@@ -270,3 +314,13 @@ class ApplicationStore:
                 (status, body, file_path, _now(), draft_id),
             )
         return self.get_letter(draft_id)
+
+
+def _decode(row: sqlite3.Row) -> dict[str, Any]:
+    app = dict(row)
+    raw = app.pop("match_json", None)
+    try:
+        app["match"] = json.loads(raw) if raw else None
+    except json.JSONDecodeError:
+        app["match"] = None
+    return app

@@ -1,0 +1,100 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from job_hunt_assistant.web import create_app
+
+
+@pytest.fixture
+def client(tools):
+    app = create_app(tools, has_api_key=True, allowed_hosts={"testserver"})
+    return TestClient(app)
+
+
+def test_page_loads(client):
+    res = client.get("/")
+    assert res.status_code == 200 and "Job hunt" in res.text
+
+
+def test_rejects_non_local_hosts(tools):
+    client = TestClient(create_app(tools, has_api_key=True))  # default: local hosts only
+    res = client.get("/api/applications", headers={"host": "evil.example.com"})
+    assert res.status_code == 403
+    ok = client.get("/api/applications", headers={"host": "127.0.0.1:8765"})
+    assert ok.status_code == 200
+
+
+def test_status(client):
+    assert client.get("/api/status").json()["has_cv"] is True
+
+
+def test_analyze_save_move_and_delete(client):
+    analysis = client.post("/api/analyze", json={"url": "https://acme.com/jobs/1"}).json()
+    assert analysis["job"]["company"] == "Acme"
+    assert "kubernetes" in analysis["match"]["missing"]
+
+    job, match = analysis["job"], analysis["match"]
+    saved = client.post("/api/applications", json={
+        "company": job["company"], "title": job["title"], "url": job["url"],
+        "match_score": match["score"], "location": job["location"],
+        "description": job["text"], "match": match,
+    }).json()
+    assert saved["match"]["missing"] == match["missing"]  # stored for the cards
+
+    moved = client.patch(f"/api/applications/{saved['id']}", json={"status": "applied", "notes": "Sent"}).json()
+    assert moved["status"] == "applied" and moved["notes"] == "Sent"
+
+    board = client.get("/api/applications").json()
+    assert board["counts"]["applied"] == 1
+
+    assert client.delete(f"/api/applications/{saved['id']}").status_code == 200
+    assert client.get(f"/api/applications/{saved['id']}").status_code == 404
+
+
+def test_analyze_pasted_text(client):
+    res = client.post("/api/analyze", json={"company": "Globex", "title": "Eng", "text": "Python and Rust"})
+    data = res.json()
+    assert data["job"]["company"] == "Globex"
+    assert data["match"]["missing"] == ["rust"]
+
+
+def test_errors_are_readable(client):
+    assert client.post("/api/analyze", json={"text": "  "}).json()["error"].startswith("Paste the job")
+    bad = client.post("/api/applications", json={"company": "A", "title": "B", "status": "ghosted"})
+    assert bad.status_code == 400 and "Unknown status" in bad.json()["error"]
+    assert client.patch("/api/applications/999", json={"status": "applied"}).status_code == 404
+
+
+def test_letter_flow(client, tools):
+    app = client.post("/api/applications", json={
+        "company": "Acme", "title": "Engineer", "description": "Python role"}).json()
+    draft = client.post(f"/api/applications/{app['id']}/letters", json={}).json()
+    assert draft["status"] == "pending"
+    detail = client.get(f"/api/applications/{app['id']}").json()
+    assert detail["letters"][0]["status"] == "pending"
+
+    approved = client.post(f"/api/letters/{draft['draft_id']}/approve", json={"edited_body": "Edited."}).json()
+    assert approved["status"] == "approved"
+    assert open(approved["file_path"], encoding="utf-8").read().strip().endswith("Edited.")
+
+
+def test_letter_needs_description(client):
+    app = client.post("/api/applications", json={"company": "Acme", "title": "Engineer"}).json()
+    res = client.post(f"/api/applications/{app['id']}/letters", json={})
+    assert res.status_code == 400 and "no saved description" in res.json()["error"]
+
+
+def test_old_databases_get_new_columns(tmp_path):
+    import sqlite3
+
+    from job_hunt_assistant.db import ApplicationStore
+
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as conn:  # the first release's table
+        conn.execute("""CREATE TABLE applications (id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company TEXT NOT NULL, title TEXT NOT NULL, url TEXT UNIQUE,
+            status TEXT NOT NULL DEFAULT 'saved', match_score INTEGER, notes TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        conn.execute("INSERT INTO applications (company, title, created_at, updated_at) VALUES ('Old', 'Job', 'x', 'x')")
+    store = ApplicationStore(path)
+    assert store.list_applications()[0]["company"] == "Old"
+    assert store.save_application("New", "Job", location="Remote")["location"] == "Remote"
