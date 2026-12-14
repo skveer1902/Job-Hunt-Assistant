@@ -10,7 +10,8 @@ function Fail($text) { Write-Host "`n$text" -ForegroundColor Red; exit 1 }
 # 1. Python 3.10+
 Step "Checking Python"
 $py = $null
-foreach ($candidate in @(@("py", "-3"), @("python"))) {
+foreach ($spec in @("py|-3", "python")) {
+    $candidate = [string[]]($spec -split "\|")
     if (Get-Command $candidate[0] -ErrorAction SilentlyContinue) {
         $cmdArgs = @($candidate | Select-Object -Skip 1)
         try {
