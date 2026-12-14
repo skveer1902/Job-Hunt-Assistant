@@ -137,8 +137,18 @@ class GmailReader:
     # -- reading
     def alert_emails(self, days: int = 7, skip_ids: set[str] = frozenset(),
                      max_messages: int = 200) -> Iterator[AlertEmail]:
+        return self.messages(GMAIL_QUERY, days, skip_ids, max_messages)
+
+    def application_emails(self, days: int = 30, skip_ids: set[str] = frozenset(),
+                           max_messages: int = 300) -> Iterator[AlertEmail]:
+        from .tracking import TRACKING_QUERY
+
+        return self.messages(TRACKING_QUERY, days, skip_ids, max_messages)
+
+    def messages(self, base_query: str, days: int, skip_ids: set[str] = frozenset(),
+                 max_messages: int = 200) -> Iterator[AlertEmail]:
         svc = self.service()
-        query = f"{GMAIL_QUERY} newer_than:{max(1, int(days))}d"
+        query = f"{base_query} newer_than:{max(1, int(days))}d"
         page_token, fetched = None, 0
         while fetched < max_messages:
             resp = svc.users().messages().list(userId="me", q=query, maxResults=100,

@@ -73,6 +73,12 @@ class CompanyIn(BaseModel):
     name_or_link: str
 
 
+class TrackingSettingsIn(BaseModel):
+    goal: int | None = None
+    follow_up_days: int | None = None
+    days: int | None = None
+
+
 class EmailSettingsIn(BaseModel):
     roles: list[str] | None = None
     skip_senior: bool | None = None
@@ -208,6 +214,15 @@ def create_app(tools: JobHuntTools, has_api_key: bool,
     @app.post("/api/email/jobs/{job_id}/dismiss")
     def dismiss_email_job(job_id: int) -> dict[str, Any]:
         return tools.dismiss_email_job(job_id)
+
+    # ---- tracker
+    @app.get("/api/stats")
+    def stats(tz_offset: int = 0) -> dict[str, Any]:
+        return tools.stats(tz_offset_minutes=max(-840, min(840, tz_offset)))
+
+    @app.put("/api/tracking/settings")
+    def tracking_settings(body: TrackingSettingsIn) -> dict[str, Any]:
+        return tools.save_tracking_settings(body.goal, body.follow_up_days, body.days)
 
     @app.get("/api/companies")
     def companies() -> list[dict[str, Any]]:

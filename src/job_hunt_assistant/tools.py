@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -17,6 +18,7 @@ from .search import JobSearch
 from .alerts import parse_email, rate
 from .gmail import GmailReader
 from .matcher import find_skills
+from .tracking import classify, next_status, norm_company
 
 log = logging.getLogger(__name__)
 
@@ -78,9 +80,9 @@ class JobHuntTools:
                          status: str = "saved", match_score: int | None = None,
                          notes: str | None = None, location: str | None = None,
                          description: str | None = None,
-                         match: dict | None = None) -> dict[str, Any]:
+                         match: dict | None = None, changed_at: str | None = None) -> dict[str, Any]:
         return self.store.save_application(company, title, url, status, match_score, notes,
-                                           location, description, match)
+                                           location, description, match, changed_at)
 
     def analyze(self, url: str | None = None, company: str | None = None, title: str | None = None,
                 text: str | None = None) -> dict[str, Any]:
@@ -209,6 +211,12 @@ class JobHuntTools:
             self.store.update_email_job_fit(j["id"], job.fit, job.reasons, job.senior)
 
     def check_email(self, days: int | None = None) -> dict[str, Any]:
+        """Read new job alerts and application emails: rate alert jobs, update your board."""
+        result = self.check_alerts(days)
+        result.update(self.track_applications())
+        return result
+
+    def check_alerts(self, days: int | None = None) -> dict[str, Any]:
         """Read new job alert emails, pull out the jobs and rate how well each fits."""
         days = days or self.store.get_setting("email.days", 7)
         skills = self._cv_skills()
@@ -254,3 +262,185 @@ class JobHuntTools:
     def dismiss_email_job(self, job_id: int) -> dict[str, Any]:
         self.store.set_email_job_status(job_id, "dismissed")
         return {"dismissed": job_id}
+
+    # --- tracking applications from email ---------------------------------
+    TRACKING_DEFAULTS = {"days": 30, "goal": 10, "follow_up_days": 14}
+
+    def tracking_settings(self) -> dict[str, Any]:
+        return {k: self.store.get_setting(f"tracking.{k}", v) for k, v in self.TRACKING_DEFAULTS.items()}
+
+    def save_tracking_settings(self, goal: int | None = None, follow_up_days: int | None = None,
+                               days: int | None = None) -> dict[str, Any]:
+        if goal is not None:
+            self.store.set_setting("tracking.goal", max(1, min(200, int(goal))))
+        if follow_up_days is not None:
+            self.store.set_setting("tracking.follow_up_days", max(3, min(60, int(follow_up_days))))
+        if days is not None:
+            self.store.set_setting("tracking.days", max(1, min(180, int(days))))
+        return self.tracking_settings()
+
+    def _find_application(self, company: str, role: str | None) -> dict[str, Any] | None:
+        target = norm_company(company)
+        if len(target) < 2:
+            return None
+        candidates = []
+        for app in self.store.list_applications():
+            name = norm_company(app["company"])
+            if name == target or (min(len(name), len(target)) >= 4 and (name in target or target in name)):
+                candidates.append(app)
+        if not candidates:
+            return None
+        words = lambda t: set(re.findall(r"[a-z0-9]+", (t or "").lower())) - {"the", "and", "of", "a"}
+        if role:
+            want = words(role)
+            known = [a for a in candidates if not a["title"].startswith("Role not in email")]
+            unknown = [a for a in candidates if a["title"].startswith("Role not in email")]
+            known.sort(key=lambda a: len(want & words(a["title"])), reverse=True)
+            if known and len(want & words(known[0]["title"])) >= max(1, len(want) // 2):
+                return known[0]
+            return unknown[0] if unknown else None  # same company, different role: track separately
+        return candidates[0]
+
+    def apply_event(self, event, message_id: str, subject: str, received_at: str | None) -> str:
+        """Update or create the application an email is about. Returns the action taken."""
+        app = self._find_application(event.company, event.role)
+        if app and event.role and app["title"].startswith("Role not in email"):
+            self.store.save_application(app["company"], event.role, url=app["url"], status=app["status"])
+        if app:
+            target = next_status(app["status"], event.kind)
+            if target:
+                self.store.update_status(app["id"], target, changed_at=received_at)
+                action = "updated"
+            else:
+                action = "no_change"
+            app_id = app["id"]
+        else:
+            status = next_status(None, event.kind)
+            created = self.store.save_application(
+                event.company, event.role or "Role not in email", status=status,
+                notes=f"Added from an email: {subject[:120]}", changed_at=received_at)
+            app_id, action = created["id"], "created"
+        self.store.add_event(message_id, action, event.kind, event.company, event.role, event.evidence,
+                             subject, app_id, received_at)
+        return action
+
+    def track_applications(self, days: int | None = None) -> dict[str, Any]:
+        days = days or self.store.get_setting("tracking.days", 30)
+        seen = self.store.event_message_ids()
+        mails = sorted(self.gmail.application_emails(days=days, skip_ids=seen),
+                       key=lambda m: m.received_at or "")  # oldest first, so statuses move in order
+        counts = {"created": 0, "updated": 0, "no_change": 0}
+        for mail in mails:
+            event = classify(mail.sender, mail.subject, mail.text)
+            if not event:
+                self.store.add_event(mail.id, "ignored", subject=mail.subject, received_at=mail.received_at)
+                continue
+            counts[self.apply_event(event, mail.id, mail.subject, mail.received_at)] += 1
+        log.info("Application emails: %s", counts)
+        return {"application_emails": len(mails), "applications_added": counts["created"],
+                "applications_updated": counts["updated"]}
+
+    def stats(self, tz_offset_minutes: int = 0, days: int = 30) -> dict[str, Any]:
+        """Numbers for the Tracker page. tz_offset_minutes is the browser's offset from UTC
+        (e.g. -300 for New York) so 'today' means your today."""
+        tz = timezone(timedelta(minutes=tz_offset_minutes))
+        now = datetime.now(tz)
+        today = now.date()
+        start = today - timedelta(days=days - 1)
+        week_start = today - timedelta(days=today.weekday())
+
+        def local_day(iso: str | None):
+            if not iso:
+                return None
+            try:
+                dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(tz).date()
+
+        apps = {a["id"]: a for a in self.store.list_applications()}
+        history: dict[int, list[dict]] = {}
+        for h in self.store.all_history():
+            history.setdefault(h["application_id"], []).append(h)
+
+        series = {k: [0] * days for k in ("applied", "responses", "interviews", "alerts")}
+        applied_ids, responded, interviewed, offers, response_days = set(), set(), set(), set(), []
+        applied_today = applied_week = 0
+        for app_id, rows in history.items():
+            applied_at = next((r["changed_at"] for r in rows if r["status"] == "applied"), None)
+            if not applied_at:
+                # created straight into a later stage (e.g. first email was an interview invite)
+                later = next((r for r in rows if r["status"] in ("interviewing", "offer", "rejected")), None)
+                applied_at = later["changed_at"] if later else None
+            if not applied_at:
+                continue
+            applied_ids.add(app_id)
+            d = local_day(applied_at)
+            if d:
+                if start <= d <= today:
+                    series["applied"][(d - start).days] += 1
+                applied_today += d == today
+                applied_week += d >= week_start
+            first_reply = next((r for r in rows if r["status"] in ("interviewing", "offer", "rejected")), None)
+            if first_reply:
+                responded.add(app_id)
+                d1, d2 = local_day(applied_at), local_day(first_reply["changed_at"])
+                if d1 and d2 and d2 >= d1:
+                    response_days.append((d2 - d1).days)
+                rd = local_day(first_reply["changed_at"])
+                if rd and start <= rd <= today:
+                    series["responses"][(rd - start).days] += 1
+            for r in rows:
+                if r["status"] == "interviewing":
+                    interviewed.add(app_id)
+                    rd = local_day(r["changed_at"])
+                    if rd and start <= rd <= today:
+                        series["interviews"][(rd - start).days] += 1
+                if r["status"] == "offer":
+                    offers.add(app_id)
+                    interviewed.add(app_id)
+
+        alerts_today = alerts_week = 0
+        for iso in self.store.email_job_dates():
+            d = local_day(iso)
+            if not d:
+                continue
+            if start <= d <= today:
+                series["alerts"][(d - start).days] += 1
+            alerts_today += d == today
+            alerts_week += d >= week_start
+
+        settings = self.tracking_settings()
+        follow_ups = []
+        for app_id in applied_ids:
+            app = apps.get(app_id)
+            if not app or app["status"] != "applied":
+                continue
+            last = local_day(history[app_id][-1]["changed_at"])
+            if last and (today - last).days >= settings["follow_up_days"]:
+                follow_ups.append({"id": app_id, "company": app["company"], "title": app["title"],
+                                   "days": (today - last).days})
+        follow_ups.sort(key=lambda f: -f["days"])
+
+        n = len(applied_ids)
+        rejected = sum(1 for i in applied_ids if apps.get(i, {}).get("status") == "rejected")
+        active = sum(1 for i in applied_ids if apps.get(i, {}).get("status") in ("applied", "interviewing"))
+        return {
+            "today": today.isoformat(),
+            "days": [(start + timedelta(days=i)).isoformat() for i in range(days)],
+            "series": series,
+            "applied_today": applied_today, "applied_week": applied_week,
+            "alerts_today": alerts_today, "alerts_week": alerts_week,
+            "goal": settings["goal"],
+            "funnel": {"applied": n, "responded": len(responded), "interviewing": len(interviewed),
+                       "offer": len(offers)},
+            "rejected": rejected, "active": active,
+            "response_rate": round(100 * len(responded) / n) if n else None,
+            "interview_rate": round(100 * len(interviewed) / n) if n else None,
+            "median_days_to_response": sorted(response_days)[len(response_days) // 2] if response_days else None,
+            "follow_ups": follow_ups[:20], "follow_up_days": settings["follow_up_days"],
+            "recent_updates": self.store.recent_events(25),
+            "last_check": self.store.get_setting("email.last_check"),
+        }

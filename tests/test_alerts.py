@@ -180,6 +180,9 @@ class FakeGmail:
     def alert_emails(self, days=7, skip_ids=frozenset(), max_messages=200):
         return [e for e in self.emails if e.id not in skip_ids]
 
+    def application_emails(self, days=30, skip_ids=frozenset(), max_messages=300):
+        return [e for e in getattr(self, "app_emails", []) if e.id not in skip_ids]
+
 
 def test_check_email_rates_dedupes_and_pages(tools):
     tools.gmail = FakeGmail([
@@ -189,7 +192,8 @@ def test_check_email_rates_dedupes_and_pages(tools):
         AlertEmail("m4", "jobalerts-noreply@linkedin.com", "again", "2026-12-13T20:00:00+00:00", LINKEDIN),
     ])
     result = tools.check_email()
-    assert result == {"emails_read": 4, "jobs_found": 10, "new_jobs": 7}   # LinkedIn repeats merged
+    assert result["emails_read"] == 4 and result["jobs_found"] == 10
+    assert result["new_jobs"] == 7   # LinkedIn repeats merged
 
     # No roles set yet: the LinkedIn alert name stands in for them.
     cfg = tools.email_settings()

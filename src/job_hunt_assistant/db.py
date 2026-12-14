@@ -71,6 +71,20 @@ CREATE TABLE IF NOT EXISTS email_seen (
     checked_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS app_events (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id     TEXT NOT NULL UNIQUE,
+    kind           TEXT,
+    company        TEXT,
+    role           TEXT,
+    evidence       TEXT,
+    subject        TEXT,
+    application_id INTEGER REFERENCES applications(id) ON DELETE SET NULL,
+    action         TEXT NOT NULL,
+    received_at    TEXT,
+    checked_at     TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -169,6 +183,7 @@ class ApplicationStore:
         location: str | None = None,
         description: str | None = None,
         match: dict | None = None,
+        changed_at: str | None = None,
     ) -> dict[str, Any]:
         """Insert an application, or update it if the same URL was saved before."""
         company = _require_text(company, "company")
@@ -178,6 +193,7 @@ class ApplicationStore:
         url = url.strip() if url and url.strip() else None
         match_json = json.dumps(match) if match else None
         now = _now()
+        when = changed_at or now
 
         with self._connect() as conn:
             existing = None
@@ -217,7 +233,7 @@ class ApplicationStore:
             if status_changed:
                 conn.execute(
                     "INSERT INTO status_history (application_id, status, changed_at) VALUES (?, ?, ?)",
-                    (app_id, status, now),
+                    (app_id, status, when),
                 )
 
         log.info("%s application %s (%s at %s)", "Saved" if created else "Updated", app_id, title, company)
@@ -225,9 +241,11 @@ class ApplicationStore:
         result["created"] = created
         return result
 
-    def update_status(self, application_id: int, status: str, notes: str | None = None) -> dict[str, Any]:
+    def update_status(self, application_id: int, status: str, notes: str | None = None,
+                      changed_at: str | None = None) -> dict[str, Any]:
         status = _check_status(status)
         now = _now()
+        when = changed_at or now
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT id FROM applications WHERE id = ?", (application_id,)
@@ -240,7 +258,7 @@ class ApplicationStore:
             )
             conn.execute(
                 "INSERT INTO status_history (application_id, status, changed_at) VALUES (?, ?, ?)",
-                (application_id, status, now),
+                (application_id, status, when),
             )
         log.info("Application %s is now '%s'", application_id, status)
         return self.get_application(application_id)
@@ -403,6 +421,41 @@ class ApplicationStore:
                 (status, application_id, job_id))
             if cur.rowcount == 0:
                 raise NotFoundError(f"No job from email with id {job_id}.")
+
+    # ----- application updates from email ------------------------------------
+
+    def event_message_ids(self) -> set[str]:
+        with self._connect() as conn:
+            return {r["message_id"] for r in conn.execute("SELECT message_id FROM app_events")}
+
+    def add_event(self, message_id: str, action: str, kind: str | None = None, company: str | None = None,
+                  role: str | None = None, evidence: str | None = None, subject: str | None = None,
+                  application_id: int | None = None, received_at: str | None = None) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT OR IGNORE INTO app_events (message_id, kind, company, role, evidence, subject,
+                   application_id, action, received_at, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (message_id, kind, company, role, evidence, (subject or "")[:200], application_id, action,
+                 received_at, _now()),
+            )
+
+    def recent_events(self, limit: int = 30) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                """SELECT e.*, a.title AS app_title, a.company AS app_company, a.status AS app_status
+                   FROM app_events e LEFT JOIN applications a ON a.id = e.application_id
+                   WHERE e.action != 'ignored' ORDER BY COALESCE(e.received_at, e.checked_at) DESC LIMIT ?""",
+                (limit,))]
+
+    def all_history(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT application_id, status, changed_at FROM status_history ORDER BY changed_at, id")]
+
+    def email_job_dates(self) -> list[str]:
+        with self._connect() as conn:
+            return [r["received_at"] for r in conn.execute(
+                "SELECT received_at FROM email_jobs WHERE received_at IS NOT NULL")]
 
     def alert_names(self) -> list[str]:
         with self._connect() as conn:

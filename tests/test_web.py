@@ -136,3 +136,10 @@ def test_email_endpoints(client, tools):
     app = client.post(f"/api/email/jobs/{first['id']}/add").json()
     assert app["title"] == first["title"]
     assert client.post("/api/email/jobs/9999/dismiss").status_code == 404
+
+
+def test_stats_endpoint(client, tools):
+    tools.save_application("Acme", "Engineer", status="applied")
+    st = client.get("/api/stats", params={"tz_offset": -300}).json()
+    assert st["applied_today"] == 1 and len(st["series"]["applied"]) == 30
+    assert client.put("/api/tracking/settings", json={"goal": 12}).json()["goal"] == 12

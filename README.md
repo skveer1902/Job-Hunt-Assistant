@@ -15,6 +15,10 @@ Claude Agent SDK and the Claude API.
 
 ## Features
 
+- **Tracks your applications from your inbox.** Reads "thank you for applying", interview,
+  offer and rejection emails (Greenhouse, Workday, Ashby, Workable, Dayforce, Wellfound and
+  company emails), moves the right card on your board, and shows a Tracker: applied today vs your
+  daily goal, this week, reply and interview rates, a 30-day chart and who to follow up with.
 - **Reads your job alert emails.** Connect Gmail (read-only) and the app pulls every job out of
   your LinkedIn, Indeed and ZipRecruiter alerts, merges repeats, rates how well each fits the roles
   you want and your CV's skills, and shows the best fits first, 20 at a time. Low-fit jobs are hidden.
@@ -45,6 +49,7 @@ src/job_hunt_assistant/
 ├── tools.py         Tool logic, independent of MCP (easy to test and reuse)
 ├── fetcher.py       httpx download, URL safety checks, HTML/JSON-LD parsing
 ├── gmail.py         Gmail API (read-only): sign-in and reading alert emails
+├── tracking.py      Classifies application emails and finds company and role
 ├── alerts.py        Parses LinkedIn, Indeed and ZipRecruiter alerts; rates each job's fit
 ├── search.py        Job search: Greenhouse, Lever, Ashby, Remotive, Adzuna; ranking and paging
 ├── matcher.py       Skill extraction and CV scoring
@@ -202,6 +207,22 @@ jobhunt letters approve 2
 jobhunt check-email                # read new job alerts and list the best fits
 ```
 
+**Tracker:** your job search in numbers. Applications today against your daily goal, this
+week, jobs that came in through alerts, reply rate, interview rate and the typical wait for a
+reply; a 30-day chart (with a table view); where your applications are (applied, got a reply,
+interview, offer); applications to follow up on (no reply after 14 days); and every update read
+from your email.
+
+The app reads application emails and decides what happened with plain, tested rules:
+an offer beats a rejection, which beats an interview invite, which beats a confirmation (rejections
+often begin "Thank you for applying"). It finds the company and role, matches them to a card on
+your board (same company and a similar role), and moves it forward, dated by the email. It never
+moves a card backwards, so an old confirmation can't undo an interview. Applications that aren't
+on your board yet are added. Job alerts and marketing emails (Jobright, ZipRecruiter, LinkedIn
+alerts) are ignored.
+
+![Tracker](docs/ui-tracker.png)
+
 ## Connect Gmail
 
 The app uses Google's official Gmail API with **read-only** access. You sign in on Google's own
@@ -245,7 +266,8 @@ One-time setup (about 5 minutes):
 pytest --cov=job_hunt_assistant
 ```
 
-98 tests cover the database, job search (each source's format, ranking, paging, filters),
+136 tests cover the database, application emails modelled on real ones (confirmations,
+rejections hidden behind friendly subjects, interview invites, offers), job search (each source's format, ranking, paging, filters),
 reading job alert emails (each sender's real layout, fit scores, merging repeats),, URL safety rules, HTML parsing, scoring, the approval flow,
 the CLI, the web API (including the local-only check), the agent's permission rules, and an end-to-end test that starts the real MCP server
 and calls it over stdio. No test touches the network or the real Claude API (they use
