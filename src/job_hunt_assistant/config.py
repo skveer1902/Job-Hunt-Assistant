@@ -28,6 +28,8 @@ class Settings:
     adzuna_id: str | None = None
     adzuna_key: str | None = None
     adzuna_country: str = "us"
+    gmail_credentials: Path = Path("data/gmail_credentials.json")
+    gmail_token: Path = Path("data/gmail_token.json")
 
     @classmethod
     def from_env(cls, env_file: str | os.PathLike | None = ".env") -> "Settings":
@@ -43,6 +45,8 @@ class Settings:
             adzuna_id=os.getenv("ADZUNA_APP_ID") or None,
             adzuna_key=os.getenv("ADZUNA_APP_KEY") or None,
             adzuna_country=os.getenv("ADZUNA_COUNTRY", "us").lower(),
+            gmail_credentials=Path(os.getenv("JOBHUNT_GMAIL_CREDENTIALS", "data/gmail_credentials.json")),
+            gmail_token=Path(os.getenv("JOBHUNT_GMAIL_TOKEN", "data/gmail_token.json")),
         )
 
 

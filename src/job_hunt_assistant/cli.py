@@ -45,6 +45,9 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("status", choices=STATUSES)
     st.add_argument("--notes")
 
+    em = sub.add_parser("check-email", help="read new job alert emails from Gmail and list the best fits")
+    em.add_argument("--all", action="store_true", help="include low-fit jobs")
+
     lt = sub.add_parser("letters", help="review cover letter drafts")
     lt.add_argument("action", choices=["pending", "show", "approve", "reject"])
     lt.add_argument("id", type=int, nargs="?")
@@ -81,6 +84,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "status":
             app = tools.update_application_status(args.id, args.status, args.notes)
             print(f"#{app['id']} {app['title']} at {app['company']} is now '{app['status']}'.")
+        elif args.command == "check-email":
+            r = tools.check_email()
+            print(f"Read {r['emails_read']} new alert emails: {r['jobs_found']} jobs, {r['new_jobs']} new.")
+            data = tools.email_jobs(show_all=args.all)
+            print(_table(data["jobs"], ["id", "fit", "title", "company", "location", "source"]))
+            if data["hidden"] and not args.all:
+                print(f"\n{data['hidden']} low-fit jobs hidden. Use --all to see them.")
         elif args.command == "letters":
             if args.action == "pending":
                 print(_table(tools.store.list_letters("pending"), ["id", "company", "title", "created_at"]))

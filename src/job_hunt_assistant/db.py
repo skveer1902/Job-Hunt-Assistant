@@ -46,6 +46,36 @@ CREATE TABLE IF NOT EXISTS watch_companies (
     UNIQUE (board, slug)
 );
 
+CREATE TABLE IF NOT EXISTS email_jobs (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_key        TEXT NOT NULL UNIQUE,
+    source         TEXT NOT NULL,
+    title          TEXT NOT NULL,
+    company        TEXT NOT NULL,
+    location       TEXT,
+    url            TEXT,
+    snippet        TEXT,
+    alert_name     TEXT,
+    fit            INTEGER NOT NULL DEFAULT 0,
+    reasons        TEXT,
+    senior         INTEGER NOT NULL DEFAULT 0,
+    status         TEXT NOT NULL DEFAULT 'new',
+    times_seen     INTEGER NOT NULL DEFAULT 1,
+    received_at    TEXT,
+    application_id INTEGER REFERENCES applications(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_seen (
+    message_id TEXT PRIMARY KEY,
+    jobs_found INTEGER NOT NULL,
+    checked_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS cover_letters (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     application_id INTEGER REFERENCES applications(id) ON DELETE SET NULL,
@@ -286,6 +316,100 @@ class ApplicationStore:
             if cur.rowcount == 0:
                 raise NotFoundError(f"No watched company with id {company_id}.")
 
+    # ----- settings ----------------------------------------------------------
+
+    def get_setting(self, key: str, default: Any = None) -> Any:
+        with self._connect() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return json.loads(row["value"]) if row else default
+
+    def set_setting(self, key: str, value: Any) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, json.dumps(value)),
+            )
+
+    # ----- jobs from email --------------------------------------------------
+
+    def seen_message_ids(self) -> set[str]:
+        with self._connect() as conn:
+            return {r["message_id"] for r in conn.execute("SELECT message_id FROM email_seen")}
+
+    def mark_message_seen(self, message_id: str, jobs_found: int) -> None:
+        with self._connect() as conn:
+            conn.execute("INSERT OR REPLACE INTO email_seen (message_id, jobs_found, checked_at) VALUES (?, ?, ?)",
+                         (message_id, jobs_found, _now()))
+
+    def upsert_email_job(self, job: dict[str, Any], received_at: str | None) -> bool:
+        """Store a job from an alert. Returns True if it's new."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT id FROM email_jobs WHERE job_key = ?", (job["key"],)).fetchone()
+            if row:
+                conn.execute(
+                    """UPDATE email_jobs SET times_seen = times_seen + 1,
+                       received_at = MAX(COALESCE(received_at, ''), COALESCE(?, '')) WHERE id = ?""",
+                    (received_at, row["id"]),
+                )
+                return False
+            conn.execute(
+                """INSERT INTO email_jobs (job_key, source, title, company, location, url, snippet,
+                   alert_name, fit, reasons, senior, received_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (job["key"], job["source"], job["title"], job["company"], job.get("location"),
+                 job.get("url"), job.get("snippet"), job.get("alert_name"), job["fit"],
+                 json.dumps(job.get("reasons", [])), int(job.get("senior", False)), received_at),
+            )
+            return True
+
+    def all_email_jobs(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            return [_decode_email_job(r) for r in conn.execute("SELECT * FROM email_jobs")]
+
+    def update_email_job_fit(self, job_id: int, fit: int, reasons: list[str], senior: bool) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE email_jobs SET fit = ?, reasons = ?, senior = ? WHERE id = ?",
+                         (fit, json.dumps(reasons), int(senior), job_id))
+
+    def list_email_jobs(self, min_fit: int = 0, offset: int = 0, limit: int = 20,
+                        status: str = "new") -> dict[str, Any]:
+        where = "status = ? AND fit >= ?"
+        params: list[Any] = [status, min_fit]
+        with self._connect() as conn:
+            total = conn.execute(f"SELECT COUNT(*) FROM email_jobs WHERE {where}", params).fetchone()[0]
+            hidden = conn.execute("SELECT COUNT(*) FROM email_jobs WHERE status = ? AND fit < ?",
+                                  [status, min_fit]).fetchone()[0]
+            rows = conn.execute(
+                f"""SELECT * FROM email_jobs WHERE {where}
+                    ORDER BY fit DESC, received_at DESC, id DESC LIMIT ? OFFSET ?""",
+                params + [limit, max(0, offset)],
+            ).fetchall()
+        return {"jobs": [_decode_email_job(r) for r in rows], "total": total, "hidden": hidden,
+                "offset": offset, "has_more": offset + limit < total}
+
+    def get_email_job(self, job_id: int) -> dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM email_jobs WHERE id = ?", (job_id,)).fetchone()
+        if not row:
+            raise NotFoundError(f"No job from email with id {job_id}.")
+        return _decode_email_job(row)
+
+    def set_email_job_status(self, job_id: int, status: str, application_id: int | None = None) -> None:
+        if status not in ("new", "added", "dismissed"):
+            raise InvalidInputError(f"Unknown status '{status}'.")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE email_jobs SET status = ?, application_id = COALESCE(?, application_id) WHERE id = ?",
+                (status, application_id, job_id))
+            if cur.rowcount == 0:
+                raise NotFoundError(f"No job from email with id {job_id}.")
+
+    def alert_names(self) -> list[str]:
+        with self._connect() as conn:
+            return [r["alert_name"] for r in conn.execute(
+                "SELECT alert_name, COUNT(*) n FROM email_jobs WHERE alert_name IS NOT NULL "
+                "GROUP BY alert_name ORDER BY n DESC")]
+
     def summary(self) -> dict[str, int]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -362,3 +486,13 @@ def _decode(row: sqlite3.Row) -> dict[str, Any]:
     except json.JSONDecodeError:
         app["match"] = None
     return app
+
+
+def _decode_email_job(row: sqlite3.Row) -> dict[str, Any]:
+    job = dict(row)
+    try:
+        job["reasons"] = json.loads(job.get("reasons") or "[]")
+    except json.JSONDecodeError:
+        job["reasons"] = []
+    job["senior"] = bool(job.get("senior"))
+    return job

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -13,6 +14,9 @@ from .errors import ConfigError, InvalidInputError
 from .fetcher import JobPosting, fetch_posting
 from .matcher import score_match
 from .search import JobSearch
+from .alerts import parse_email, rate
+from .gmail import GmailReader
+from .matcher import find_skills
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +30,7 @@ class JobHuntTools:
         writer: CoverLetterWriter,
         fetcher: Callable[[str], JobPosting] = fetch_posting,
         search: JobSearch | None = None,
+        gmail: GmailReader | None = None,
     ):
         self.store = store
         self.cv_path = Path(cv_path)
@@ -33,6 +38,7 @@ class JobHuntTools:
         self.writer = writer
         self.fetcher = fetcher
         self.search = search or JobSearch()
+        self.gmail = gmail or GmailReader(Path("data/gmail_credentials.json"), Path("data/gmail_token.json"))
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "JobHuntTools":
@@ -43,6 +49,7 @@ class JobHuntTools:
             writer=CoverLetterWriter(model=settings.model, api_key=settings.api_key),
             search=JobSearch(adzuna_id=settings.adzuna_id, adzuna_key=settings.adzuna_key,
                              adzuna_country=settings.adzuna_country),
+            gmail=GmailReader(settings.gmail_credentials, settings.gmail_token),
         )
 
     def _cv(self, cv_text: str | None = None) -> str:
@@ -151,3 +158,99 @@ class JobHuntTools:
         company = self.store.add_company(found["name"], found["board"], found["slug"])
         company["open_jobs"] = found["open_jobs"]
         return company
+
+    # --- jobs from email alerts -------------------------------------------
+    EMAIL_DEFAULTS = {"roles": [], "skip_senior": True, "min_fit": 40, "days": 7}
+
+    def email_settings(self) -> dict[str, Any]:
+        cfg = {k: self.store.get_setting(f"email.{k}", v) for k, v in self.EMAIL_DEFAULTS.items()}
+        cfg["suggested_roles"] = [r for r in self.store.alert_names() if r not in cfg["roles"]]
+        cfg["connected"] = self.gmail.connected
+        cfg["has_credentials"] = self.gmail.has_credentials_file
+        cfg["last_check"] = self.store.get_setting("email.last_check")
+        return cfg
+
+    def _roles(self) -> list[str]:
+        roles = self.store.get_setting("email.roles", [])
+        return roles or self.store.alert_names()  # until you choose, use your alert names
+
+    def _cv_skills(self) -> set[str]:
+        try:
+            return find_skills(self._cv())
+        except ConfigError:
+            return set()
+
+    def save_email_settings(self, roles: list[str] | None = None, skip_senior: bool | None = None,
+                            min_fit: int | None = None, days: int | None = None) -> dict[str, Any]:
+        if roles is not None:
+            clean = []
+            for r in roles:
+                r = " ".join(str(r).split())[:80]
+                if r and r.lower() not in {c.lower() for c in clean}:
+                    clean.append(r)
+            self.store.set_setting("email.roles", clean[:25])
+        if skip_senior is not None:
+            self.store.set_setting("email.skip_senior", bool(skip_senior))
+        if min_fit is not None:
+            self.store.set_setting("email.min_fit", max(0, min(100, int(min_fit))))
+        if days is not None:
+            self.store.set_setting("email.days", max(1, min(60, int(days))))
+        self.rerate_email_jobs()
+        return self.email_settings()
+
+    def rerate_email_jobs(self) -> None:
+        from .alerts import AlertJob
+
+        roles, skills = self._roles(), self._cv_skills()
+        skip = self.store.get_setting("email.skip_senior", True)
+        for j in self.store.all_email_jobs():
+            job = rate(AlertJob(j["source"], j["title"], j["company"], j["location"] or "", j["url"] or "",
+                                j["snippet"] or ""), roles, skills, skip)
+            self.store.update_email_job_fit(j["id"], job.fit, job.reasons, job.senior)
+
+    def check_email(self, days: int | None = None) -> dict[str, Any]:
+        """Read new job alert emails, pull out the jobs and rate how well each fits."""
+        days = days or self.store.get_setting("email.days", 7)
+        skills = self._cv_skills()
+        skip = self.store.get_setting("email.skip_senior", True)
+        seen = self.store.seen_message_ids()
+        emails = found = new = 0
+        new_alert_names = False
+        for mail in self.gmail.alert_emails(days=days, skip_ids=seen):
+            emails += 1
+            jobs = parse_email(mail.sender, mail.subject, mail.text)
+            if any(j.alert_name and j.alert_name not in self.store.alert_names() for j in jobs):
+                new_alert_names = True
+            roles = self._roles()
+            for job in jobs:
+                rate(job, roles, skills, skip)
+                found += 1
+                if self.store.upsert_email_job(job.to_dict(), mail.received_at):
+                    new += 1
+            self.store.mark_message_seen(mail.id, len(jobs))
+        if new_alert_names and not self.store.get_setting("email.roles", []):
+            self.rerate_email_jobs()  # alert names act as your roles until you set your own
+        self.store.set_setting("email.last_check", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        log.info("Checked %s alert emails: %s jobs, %s new", emails, found, new)
+        return {"emails_read": emails, "jobs_found": found, "new_jobs": new}
+
+    def email_jobs(self, offset: int = 0, show_all: bool = False) -> dict[str, Any]:
+        min_fit = 0 if show_all else self.store.get_setting("email.min_fit", 40)
+        return self.store.list_email_jobs(min_fit=min_fit, offset=offset)
+
+    def add_email_job(self, job_id: int, status: str = "saved") -> dict[str, Any]:
+        j = self.store.get_email_job(job_id)
+        summary = f"Fit {j['fit']}/100 from the alert email: " + "; ".join(j["reasons"]) + \
+                  ". Open the posting for the full description."
+        app = self.save_application(
+            j["company"], j["title"], url=j["url"], status=status, match_score=j["fit"],
+            location=j["location"], description=j["snippet"] or None,
+            notes=f"From a {j['source'].title()} alert" + (f" ({j['alert_name']})" if j["alert_name"] else ""),
+            match={"score": j["fit"], "summary": summary, "matched": [], "missing": [], "method": "email"},
+        )
+        self.store.set_email_job_status(job_id, "added", app["id"])
+        return app
+
+    def dismiss_email_job(self, job_id: int) -> dict[str, Any]:
+        self.store.set_email_job_status(job_id, "dismissed")
+        return {"dismissed": job_id}

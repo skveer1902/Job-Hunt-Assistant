@@ -15,6 +15,9 @@ Claude Agent SDK and the Claude API.
 
 ## Features
 
+- **Reads your job alert emails.** Connect Gmail (read-only) and the app pulls every job out of
+  your LinkedIn, Indeed and ZipRecruiter alerts, merges repeats, rates how well each fits the roles
+  you want and your CV's skills, and shows the best fits first, 20 at a time. Low-fit jobs are hidden.
 - **Find jobs for you.** Searches the companies you watch (their Greenhouse, Lever or Ashby
   job boards), remote jobs on Remotive and, with a free key, jobs across the US on Adzuna.
   Every opening is scored against your CV and shown best match first, 20 at a time.
@@ -41,6 +44,8 @@ src/job_hunt_assistant/
 ├── server.py        MCP server: registers 8 tools with annotations, maps errors
 ├── tools.py         Tool logic, independent of MCP (easy to test and reuse)
 ├── fetcher.py       httpx download, URL safety checks, HTML/JSON-LD parsing
+├── gmail.py         Gmail API (read-only): sign-in and reading alert emails
+├── alerts.py        Parses LinkedIn, Indeed and ZipRecruiter alerts; rates each job's fit
 ├── search.py        Job search: Greenhouse, Lever, Ashby, Remotive, Adzuna; ranking and paging
 ├── matcher.py       Skill extraction and CV scoring
 ├── cover_letter.py  Claude API call with an anti-fabrication prompt
@@ -69,6 +74,9 @@ src/job_hunt_assistant/
 | `more_jobs` | The next 20 results of a search | No |
 | `save_search_result` | Add a search result to the tracker | Yes |
 | `watch_company` | Add a company's job board to the watchlist | Yes |
+| `check_email_alerts` | Read new job alert emails and rate each job's fit | Yes |
+| `list_email_jobs` | Best-fitting jobs from alert emails, 20 at a time | No |
+| `add_email_job` | Add a job from an alert email to the tracker | Yes |
 
 ## Setup
 
@@ -128,6 +136,16 @@ pages; the app finds their Greenhouse, Lever or Ashby board.
 
 ![Find jobs](docs/ui-find.png)
 
+**From email:** reads your job alert emails and shows the jobs that fit you best. Each job gets a
+fit score from how well its title matches the roles you want (until you add your own, the names
+of your LinkedIn alerts are used) and which of your CV's skills the email mentions. Senior and
+lead roles can be ranked lower, and jobs below your minimum fit are hidden. Jobs that appear in
+several alerts are merged. Click **Add to board** or **Not for me**; **Show 20 more** loads the
+next 20. The app checks automatically when you open this page if it hasn't checked in 6 hours,
+or run `jobhunt check-email` (for example from Windows Task Scheduler) to check on a schedule.
+
+![From email](docs/ui-email.png)
+
 LinkedIn and Indeed aren't included because their terms forbid automated scraping. Search
 results are cached for 30 minutes so paging and repeat searches don't hit the sites again.
 
@@ -181,7 +199,30 @@ jobhunt status 3 interviewing --notes "Call with Sam on Friday"
 jobhunt letters pending            # drafts waiting for review
 jobhunt letters show 2
 jobhunt letters approve 2
+jobhunt check-email                # read new job alerts and list the best fits
 ```
+
+## Connect Gmail
+
+The app uses Google's official Gmail API with **read-only** access. You sign in on Google's own
+page, so the app never sees your password, and it only asks Gmail for messages from job alert
+senders. Only the jobs it finds are stored; email bodies are not. The sign-in token stays in
+`data/gmail_token.json` on your computer (never uploaded to GitHub). You can revoke access any
+time at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+
+One-time setup (about 5 minutes):
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and create a project
+   (any name, e.g. "Job Hunt").
+2. **APIs & Services → Library**: search for **Gmail API** and click **Enable**.
+3. **APIs & Services → OAuth consent screen**: choose **External**, fill in the app name and your
+   email, and add yourself under **Test users**. Then click **Publish app** so your sign-in doesn't
+   expire every 7 days. Google will show an "unverified app" warning when you sign in; that's
+   expected for a personal app. Click **Advanced → Go to Job Hunt**.
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID**, type
+   **Desktop app**. Download the JSON file.
+5. Save it as `data\gmail_credentials.json` in the project folder.
+6. In the app, open **From email** and click **Connect Gmail**.
 
 ## Configuration
 
@@ -195,6 +236,8 @@ jobhunt letters approve 2
 | `JOBHUNT_LOG_LEVEL` | `INFO` | Logging level (logs go to stderr) |
 | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | none | Optional: turn on US-wide search ([free key](https://developer.adzuna.com/)) |
 | `ADZUNA_COUNTRY` | `us` | Adzuna country code |
+| `JOBHUNT_GMAIL_CREDENTIALS` | `data/gmail_credentials.json` | Google OAuth client file |
+| `JOBHUNT_GMAIL_TOKEN` | `data/gmail_token.json` | Where the Gmail sign-in token is kept |
 
 ## Testing
 
@@ -202,7 +245,8 @@ jobhunt letters approve 2
 pytest --cov=job_hunt_assistant
 ```
 
-80 tests cover the database, job search (each source's format, ranking, paging, filters),, URL safety rules, HTML parsing, scoring, the approval flow,
+98 tests cover the database, job search (each source's format, ranking, paging, filters),
+reading job alert emails (each sender's real layout, fit scores, merging repeats),, URL safety rules, HTML parsing, scoring, the approval flow,
 the CLI, the web API (including the local-only check), the agent's permission rules, and an end-to-end test that starts the real MCP server
 and calls it over stdio. No test touches the network or the real Claude API (they use
 `httpx.MockTransport` and a fake client). GitHub Actions runs them on every push.

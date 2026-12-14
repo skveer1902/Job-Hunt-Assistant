@@ -118,3 +118,21 @@ def test_search_endpoints(client, tools):
     saved = client.post("/api/search/save", json={"search_id": first["search_id"], "url": first["jobs"][0]["url"]}).json()
     assert saved["created"] is True
     assert client.delete(f"/api/companies/{added['id']}").status_code == 200
+
+
+def test_email_endpoints(client, tools):
+    from job_hunt_assistant.gmail import AlertEmail
+
+    from .test_alerts import LINKEDIN, FakeGmail
+
+    tools.gmail = FakeGmail([AlertEmail("m1", "jobalerts-noreply@linkedin.com", "s", None, LINKEDIN)])
+    assert client.get("/api/email/settings").json()["connected"] is True
+    assert client.post("/api/email/check").json()["new_jobs"] == 3
+    jobs = client.get("/api/email/jobs").json()
+    assert jobs["jobs"] and jobs["jobs"][0]["fit"] >= 40
+    saved = client.put("/api/email/settings", json={"roles": ["AI Engineer"], "skip_senior": False}).json()
+    assert saved["roles"] == ["AI Engineer"] and saved["skip_senior"] is False
+    first = client.get("/api/email/jobs").json()["jobs"][0]
+    app = client.post(f"/api/email/jobs/{first['id']}/add").json()
+    assert app["title"] == first["title"]
+    assert client.post("/api/email/jobs/9999/dismiss").status_code == 404

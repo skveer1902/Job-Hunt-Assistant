@@ -127,6 +127,27 @@ def build_server(tools: JobHuntTools) -> MCPServer:
         with user_facing_errors():
             return tools.watch_company(name_or_careers_link)
 
+    @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, open_world_hint=True))
+    def check_email_alerts() -> dict[str, Any]:
+        """Read new job alert emails (LinkedIn, Indeed, ZipRecruiter) from the user's Gmail,
+        pull out the jobs and rate how well each fits their roles and CV. Needs Gmail connected
+        in the web interface first."""
+        with user_facing_errors():
+            return tools.check_email()
+
+    @mcp.tool(annotations=READ_ONLY)
+    def list_email_jobs(offset: int = 0, show_all: bool = False) -> dict[str, Any]:
+        """Jobs found in alert emails that fit the user best, 20 at a time (offset 0, 20, ...).
+        show_all includes low-fit jobs that are normally hidden."""
+        with user_facing_errors():
+            return tools.email_jobs(offset, show_all)
+
+    @mcp.tool(annotations=WRITES)
+    def add_email_job(job_id: int) -> dict[str, Any]:
+        """Add a job found in an alert email to the tracker."""
+        with user_facing_errors():
+            return tools.add_email_job(job_id)
+
     return mcp
 
 

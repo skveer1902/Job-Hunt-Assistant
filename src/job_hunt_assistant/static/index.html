@@ -196,7 +196,9 @@ label { display: block; color: var(--muted); font-size: 12.5px; margin: 10px 0 4
 .results { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .result { cursor: default; border-left-color: var(--line); }
 .result:hover { background: var(--card); }
-.result .acts { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.result .acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.result .acts .btn { white-space: nowrap; padding: 6px 12px; }
+.result .acts a { white-space: nowrap; }
 .result .acts a { color: var(--muted); font-size: 13px; }
 .result .src { margin-left: auto; color: var(--faint); font-size: 12px; }
 .added { color: var(--good); font-weight: 500; }
@@ -205,7 +207,25 @@ label { display: block; color: var(--muted); font-size: 12.5px; margin: 10px 0 4
 .note a { color: var(--muted); }
 .empty-find { background: var(--panel); border-radius: 12px; padding: 28px; color: var(--muted); text-align: center; }
 
+/* ---------- from email ---------- */
+.setup { background: var(--panel); border-radius: 12px; padding: 20px 22px; max-width: 760px; }
+.setup h2 { margin: 0 0 6px; font-size: 18px; }
+.setup ol { margin: 12px 0 0; padding-left: 20px; color: #c9d3e2; line-height: 1.7; }
+.setup code { background: var(--bg); padding: 1px 6px; border-radius: 5px; font-size: 13px; }
+.email-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.prefs { margin-top: 16px; background: var(--panel); border-radius: 12px; padding: 14px 16px;
+  display: grid; grid-template-columns: 1fr auto; gap: 12px 24px; }
+.prefs h3 { margin: 0; font-size: 14px; }
+.prefs .side { display: flex; flex-direction: column; gap: 6px; min-width: 240px; }
+.inline { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.inline select { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 5px 8px; }
+.wchip.suggest { background: transparent; border: 1px dashed var(--line); color: var(--muted); padding: 3px 11px; cursor: pointer; }
+.wchip.suggest:hover { color: var(--text); border-color: var(--muted); }
+.reason { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; margin-top: 6px; }
+.badge { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; background: #2b384b; color: var(--muted); }
+
 @media (max-width: 720px) {
+  .prefs { grid-template-columns: 1fr; }
   .find { padding: 14px 16px 32px; }
   .find-form { grid-template-columns: 1fr; }
   .top { padding: 14px 16px 0; }
@@ -223,6 +243,7 @@ label { display: block; color: var(--muted); font-size: 12.5px; margin: 10px 0 4
   <nav class="views" aria-label="Views">
     <button class="view-btn on" data-view="board">My board</button>
     <button class="view-btn" data-view="find">Find jobs</button>
+    <button class="view-btn" data-view="email">From email</button>
   </nav>
   <input id="search" class="search" type="search" placeholder="Filter my board by company, role or skill" aria-label="Filter my board">
   <div class="spacer"></div>
@@ -266,6 +287,8 @@ label { display: block; color: var(--muted); font-size: 12.5px; margin: 10px 0 4
 
   <div id="results"></div>
 </div>
+
+<div id="emailView" class="find" hidden></div>
 
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" aria-label="Job details" aria-hidden="true"></aside>
@@ -628,6 +651,8 @@ function showPreview() {
 function showView(v) {
   document.querySelectorAll(".view-btn").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
   $("#boardView").hidden = v !== "board"; $("#findView").hidden = v !== "find";
+  $("#emailView").hidden = v !== "email";
+  if (v === "email") openEmail();
   $("#search").hidden = v !== "board";
   if (v === "find") { loadWatch(); $("#qWhat").focus(); }
   try { localStorage.setItem("jh-view", v); } catch (e) {}
@@ -737,6 +762,164 @@ async function addResult(btn) {
     await api("/api/search/save", { method: "POST", body: { search_id: find.id, url } });
     find.added.add(url); btn.outerHTML = `<span class="added">On your board</span>`;
     toast("Added to your board"); load();
+  } catch (err) { btn.disabled = false; toast(err.message, true); }
+}
+
+// ---------- from email ----------
+const mail = { cfg: null, jobs: [], total: 0, hidden: 0, hasMore: false, showAll: false, busy: false };
+
+async function openEmail() {
+  try { mail.cfg = await api("/api/email/settings"); } catch (err) { return toast(err.message, true); }
+  renderEmail();
+  if (mail.cfg.connected) {
+    const stale = !mail.cfg.last_check || Date.now() - new Date(mail.cfg.last_check) > 6 * 3600e3;
+    if (stale) checkEmail(); else loadEmailJobs();
+  }
+}
+
+function renderEmail() {
+  const c = mail.cfg, el = $("#emailView");
+  if (!c.has_credentials) {
+    el.innerHTML = `<div class="setup"><h2>Connect your Gmail</h2>
+      <div class="hint">The app reads only job alert emails from LinkedIn, Indeed and ZipRecruiter, with read-only access,
+      and keeps just the jobs it finds. It's a one-time setup of about 5 minutes.</div>
+      <ol>
+        <li>Go to <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">Google Cloud Console</a> and create a project.</li>
+        <li>Turn on the <b>Gmail API</b> for it (APIs &amp; Services, Library).</li>
+        <li>Under OAuth consent screen, choose External, add yourself as a test user, then publish the app so the sign-in doesn't expire weekly.</li>
+        <li>Under Credentials, create an <b>OAuth client ID</b> of type <b>Desktop app</b> and download its JSON file.</li>
+        <li>Save that file as <code>data\gmail_credentials.json</code> in the project folder, then reload this page.</li>
+      </ol><div class="note">The README's "Connect Gmail" section has the same steps with more detail.</div></div>`;
+    return;
+  }
+  if (!c.connected) {
+    el.innerHTML = `<div class="setup"><h2>Connect your Gmail</h2>
+      <div class="hint">Google's sign-in page opens in a new tab. The app asks for read-only access and only reads job alert emails.</div>
+      <div class="actions" style="justify-content:flex-start"><button class="btn primary" id="connectBtn">Connect Gmail</button></div></div>`;
+    $("#connectBtn").onclick = async (e) => {
+      e.target.disabled = true; e.target.innerHTML = `<span class="spin"></span>Waiting for Google sign-in`;
+      try { mail.cfg = await api("/api/email/connect", { method: "POST" }); toast("Gmail connected"); renderEmail(); checkEmail(); }
+      catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = "Connect Gmail"; }
+    };
+    return;
+  }
+  const roles = c.roles.length ? c.roles : c.suggested_roles;
+  el.innerHTML = `
+    <div class="email-bar">
+      <button class="btn primary" id="checkBtn">Check my email</button>
+      <span class="hint" id="lastCheck">${c.last_check ? "Last checked " + ago(c.last_check) : "Not checked yet"}</span>
+      <span class="spacer"></span>
+      <button class="btn ghost" id="disconnectBtn">Disconnect Gmail</button>
+    </div>
+    <section class="prefs" aria-label="What fits me">
+      <div>
+        <h3>Roles I want</h3>
+        <div class="hint">Jobs are rated by how well their title matches these roles and which of your CV's skills they mention.
+          ${c.roles.length ? "" : "Until you add your own, your LinkedIn alert names are used."}</div>
+        <div class="watch-row" id="roleChips">
+          ${c.roles.map((r, i) => `<span class="wchip">${esc(r)}<button data-role-rm="${i}" aria-label="Remove ${esc(r)}">×</button></span>`).join("")}
+          ${c.suggested_roles.map((r) => `<button class="wchip suggest" data-role-add="${esc(r)}">+ ${esc(r)}</button>`).join("")}
+        </div>
+        <form class="watch-row" id="roleForm"><input id="roleInput" class="field" placeholder="Add a role, e.g. AI Engineer">
+          <button class="btn">Add role</button></form>
+      </div>
+      <div class="side">
+        <label class="check"><input type="checkbox" id="skipSenior" ${c.skip_senior ? "checked" : ""}> Rank senior and lead roles lower</label>
+        <label class="inline">Show jobs with a fit of at least
+          <select id="minFit">${[0, 20, 40, 60, 75].map((v) => `<option ${v === c.min_fit ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+        <label class="inline">Read alerts from the last
+          <select id="days">${[1, 3, 7, 14, 30].map((v) => `<option value="${v}" ${v === c.days ? "selected" : ""}>${v} ${v === 1 ? "day" : "days"}</option>`).join("")}</select></label>
+      </div>
+    </section>
+    <div id="emailResults"></div>`;
+  $("#checkBtn").onclick = checkEmail;
+  $("#disconnectBtn").onclick = async () => {
+    try { mail.cfg = await api("/api/email/disconnect", { method: "POST" }); toast("Gmail disconnected"); renderEmail(); }
+    catch (err) { toast(err.message, true); }
+  };
+  const save = async (body, msg) => {
+    try { mail.cfg = await api("/api/email/settings", { method: "PUT", body }); renderEmail(); loadEmailJobs(); if (msg) toast(msg); }
+    catch (err) { toast(err.message, true); }
+  };
+  document.querySelectorAll("[data-role-rm]").forEach((b) => (b.onclick = () =>
+    save({ roles: c.roles.filter((_, i) => i !== +b.dataset.roleRm) }, "Role removed")));
+  document.querySelectorAll("[data-role-add]").forEach((b) => (b.onclick = () =>
+    save({ roles: [...c.roles, b.dataset.roleAdd] }, "Role added")));
+  $("#roleForm").onsubmit = (e) => { e.preventDefault(); const v = $("#roleInput").value.trim(); if (v) save({ roles: [...c.roles, v] }, "Role added"); };
+  $("#skipSenior").onchange = (e) => save({ skip_senior: e.target.checked });
+  $("#minFit").onchange = (e) => save({ min_fit: +e.target.value });
+  $("#days").onchange = (e) => save({ days: +e.target.value });
+  if (mail.jobs.length || mail.total) renderEmailJobs();
+}
+
+async function checkEmail() {
+  if (mail.busy) return; mail.busy = true;
+  const btn = $("#checkBtn"); if (btn) { btn.disabled = true; btn.innerHTML = `<span class="spin"></span>Reading job alerts`; }
+  try {
+    const r = await api("/api/email/check", { method: "POST" });
+    toast(r.emails_read ? `Read ${r.emails_read} alert emails: ${r.new_jobs} new ${r.new_jobs === 1 ? "job" : "jobs"}` : "No new alert emails");
+    mail.cfg = await api("/api/email/settings"); renderEmail(); await loadEmailJobs();
+  } catch (err) { toast(err.message, true); }
+  finally { mail.busy = false; const b = $("#checkBtn"); if (b) { b.disabled = false; b.textContent = "Check my email"; } }
+}
+
+async function loadEmailJobs(append = false) {
+  try {
+    const r = await api(`/api/email/jobs?offset=${append ? mail.jobs.length : 0}&show_all=${mail.showAll}`);
+    mail.jobs = append ? mail.jobs.concat(r.jobs) : r.jobs;
+    Object.assign(mail, { total: r.total, hidden: r.hidden, hasMore: r.has_more });
+    renderEmailJobs(append ? r.jobs.length : 0);
+  } catch (err) { toast(err.message, true); }
+}
+
+function emailCard(j) {
+  const url = safeUrl(j.url);
+  return `<article class="card result" data-ej="${j.id}">
+    <div class="company">${esc(j.company)}</div>
+    <div class="title">${esc(j.title)}</div>
+    ${ring(j.fit)}
+    <div class="meta">${esc(j.location || "")}${j.received_at ? `${j.location ? ", " : ""}emailed ${ago(j.received_at)}` : ""}</div>
+    <div class="reason">${esc(j.reasons.join("; "))}${j.times_seen > 1 ? `. In ${j.times_seen} alerts` : ""}</div>
+    <div class="acts">
+      <button class="btn" data-ej-add="${j.id}">Add to board</button>
+      <button class="btn ghost" data-ej-dis="${j.id}">Not for me</button>
+      ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">View job</a>` : ""}
+      <span class="src">${esc(j.source)}</span>
+    </div></article>`;
+}
+
+function renderEmailJobs(justAdded = 0) {
+  const el = $("#emailResults"); if (!el) return;
+  const hiddenNote = !mail.showAll && mail.hidden
+    ? `${mail.hidden} lower-fit ${mail.hidden === 1 ? "job is" : "jobs are"} hidden. <a href="#" id="showAllLink">Show them</a>`
+    : mail.showAll ? `<a href="#" id="showAllLink">Hide lower-fit jobs</a>` : "";
+  if (!mail.total) {
+    el.innerHTML = `<div class="results-head"><h2>No jobs to review</h2></div>
+      <div class="empty-find">${mail.cfg.last_check ? "You've reviewed everything from your recent alerts." : "Click Check my email to read your job alerts."}
+      ${hiddenNote ? "<br><br>" + hiddenNote : ""}</div>`;
+  } else {
+    el.innerHTML = `<div class="results-head"><h2>Best fits from your job alerts</h2>
+        <span class="hint num">Showing ${mail.jobs.length} of ${mail.total}</span></div>
+      <div class="results">${mail.jobs.map(emailCard).join("")}</div>
+      <div class="more-row">${mail.hasMore ? `<button class="btn" id="emailMore">Show 20 more</button>` : `<span class="hint">That's every match.</span>`}</div>
+      <div class="note">${hiddenNote}</div>
+      <div class="note">Alert emails only include the title, company and location, so these fits are rougher than the full CV match. Add a job to your board, then paste its description to get a full score.</div>`;
+  }
+  $("#showAllLink")?.addEventListener("click", (e) => { e.preventDefault(); mail.showAll = !mail.showAll; loadEmailJobs(); });
+  $("#emailMore")?.addEventListener("click", (e) => { e.target.disabled = true; e.target.innerHTML = `<span class="spin"></span>Loading`; loadEmailJobs(true); });
+  el.querySelectorAll("[data-ej-add]").forEach((b) => (b.onclick = () => emailAction(b, "add")));
+  el.querySelectorAll("[data-ej-dis]").forEach((b) => (b.onclick = () => emailAction(b, "dismiss")));
+  if (justAdded) el.querySelectorAll(".result")[mail.jobs.length - justAdded]?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function emailAction(btn, action) {
+  const id = +(btn.dataset.ejAdd || btn.dataset.ejDis);
+  btn.disabled = true;
+  try {
+    await api(`/api/email/jobs/${id}/${action}`, { method: "POST" });
+    mail.jobs = mail.jobs.filter((j) => j.id !== id); mail.total -= 1;
+    renderEmailJobs();
+    if (action === "add") { toast("Added to your board"); load(); } else toast("Hidden");
   } catch (err) { btn.disabled = false; toast(err.message, true); }
 }
 

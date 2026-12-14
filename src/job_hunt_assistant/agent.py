@@ -39,6 +39,9 @@ AUTO_ALLOWED = [
     "more_jobs",
     "save_search_result",
     "watch_company",
+    "check_email_alerts",
+    "list_email_jobs",
+    "add_email_job",
 ]
 # Tools that always need the user's yes first.
 NEEDS_APPROVAL = {"approve_cover_letter"}
@@ -52,6 +55,8 @@ When the user gives you a job URL:
 4. save_application with the match score unless the user says otherwise.
 When asked to find jobs, call search_jobs and list the results briefly (role, company,
 location, score, main gaps), 20 at a time; call more_jobs when the user wants more.
+When asked about job alerts or emails, call check_email_alerts, then list_email_jobs, and
+present the best fits 20 at a time with the reason each one fits.
 When asked for a cover letter, call draft_cover_letter, show the full draft, then
 ask whether to approve it. Only call approve_cover_letter if the user says yes.
 Be concise and honest: never suggest the user claim skills they don't have."""

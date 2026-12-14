@@ -6,6 +6,8 @@ if not exist ".venv\Scripts\jobhunt.exe" (
   pause
   exit /b 1
 )
+echo Checking for updates to the app's packages...
+".venv\Scripts\python.exe" -m pip install --quiet --disable-pip-version-check -e .
 echo Opening Job Hunt Assistant in your browser. Keep this window open while you use it.
 ".venv\Scripts\jobhunt.exe" ui
 pause

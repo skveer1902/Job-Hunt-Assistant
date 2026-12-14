@@ -73,6 +73,13 @@ class CompanyIn(BaseModel):
     name_or_link: str
 
 
+class EmailSettingsIn(BaseModel):
+    roles: list[str] | None = None
+    skip_senior: bool | None = None
+    min_fit: int | None = None
+    days: int | None = None
+
+
 def create_app(tools: JobHuntTools, has_api_key: bool,
                allowed_hosts: set[str] | None = None) -> FastAPI:
     app = FastAPI(title="Job Hunt Assistant", docs_url=None, redoc_url=None)
@@ -166,6 +173,41 @@ def create_app(tools: JobHuntTools, has_api_key: bool,
     @app.post("/api/search/save")
     def save_result(body: SaveResultIn) -> dict[str, Any]:
         return tools.save_search_result(body.search_id, body.url, body.status)
+
+    # ---- jobs from email alerts
+    @app.get("/api/email/settings")
+    def email_settings() -> dict[str, Any]:
+        return tools.email_settings()
+
+    @app.put("/api/email/settings")
+    def save_email_settings(body: EmailSettingsIn) -> dict[str, Any]:
+        return tools.save_email_settings(body.roles, body.skip_senior, body.min_fit, body.days)
+
+    @app.post("/api/email/connect")
+    def connect_gmail() -> dict[str, Any]:
+        tools.gmail.connect()  # opens Google's sign-in page in the browser
+        return tools.email_settings()
+
+    @app.post("/api/email/disconnect")
+    def disconnect_gmail() -> dict[str, Any]:
+        tools.gmail.disconnect()
+        return tools.email_settings()
+
+    @app.post("/api/email/check")
+    def check_email() -> dict[str, Any]:
+        return tools.check_email()
+
+    @app.get("/api/email/jobs")
+    def email_jobs(offset: int = 0, show_all: bool = False) -> dict[str, Any]:
+        return tools.email_jobs(offset, show_all)
+
+    @app.post("/api/email/jobs/{job_id}/add")
+    def add_email_job(job_id: int) -> dict[str, Any]:
+        return tools.add_email_job(job_id)
+
+    @app.post("/api/email/jobs/{job_id}/dismiss")
+    def dismiss_email_job(job_id: int) -> dict[str, Any]:
+        return tools.dismiss_email_job(job_id)
 
     @app.get("/api/companies")
     def companies() -> list[dict[str, Any]]:
