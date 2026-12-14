@@ -62,6 +62,12 @@ src/job_hunt_assistant/
 
 Requires Python 3.10+ and an [Anthropic API key](https://console.anthropic.com/).
 
+**Quickest on Windows:** double-click `setup.bat`. It checks Python, installs everything, asks for your
+API key (hidden input, saved only to `.env`), opens your CV in Notepad and starts the assistant.
+After that, double-click `start.bat` to chat.
+
+**Or by hand:**
+
 **Windows (PowerShell)**
 ```powershell
 git clone https://github.com/skveer1902/job-hunt-assistant.git
