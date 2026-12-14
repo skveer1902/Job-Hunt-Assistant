@@ -169,7 +169,45 @@ label { display: block; color: var(--muted); font-size: 12.5px; margin: 10px 0 4
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.err { border-color: #6b3434; color: #f3b3b3; }
 
+/* ---------- views + find jobs ---------- */
+.views { display: flex; gap: 4px; background: var(--panel); padding: 4px; border-radius: 9px; }
+.view-btn { border: 0; background: transparent; padding: 6px 14px; border-radius: 6px; cursor: pointer;
+  color: var(--muted); font-weight: 500; }
+.view-btn.on { background: var(--card-hi); color: var(--text); }
+.find { padding: 18px 24px 40px; max-width: 1400px; }
+.find-form { display: grid; grid-template-columns: 2fr 1.2fr auto auto; gap: 10px; align-items: end; }
+.find-form label { margin-top: 0; }
+.check { display: flex; align-items: center; gap: 7px; color: var(--muted); padding: 9px 2px; white-space: nowrap; cursor: pointer; }
+.check input { accent-color: var(--primary); width: 16px; height: 16px; }
+.sources { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; }
+.watch { margin-top: 18px; background: var(--panel); border-radius: 12px; padding: 14px 16px; }
+.watch h3 { margin: 0 0 4px; font-size: 14px; }
+.watch-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.watch-row .field { flex: 1 1 280px; }
+.wchip { display: inline-flex; align-items: center; gap: 6px; background: var(--card); border-radius: 999px;
+  padding: 3px 4px 3px 11px; font-size: 13px; }
+.wchip small { color: var(--faint); }
+.wchip button { border: 0; background: transparent; color: var(--faint); cursor: pointer; width: 22px; height: 22px;
+  border-radius: 50%; }
+.wchip button:hover { background: var(--card-hi); color: var(--text); }
+.results-head { display: flex; justify-content: space-between; align-items: baseline; margin: 26px 0 12px;
+  flex-wrap: wrap; gap: 8px; }
+.results-head h2 { margin: 0; font-size: 18px; }
+.results { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.result { cursor: default; border-left-color: var(--line); }
+.result:hover { background: var(--card); }
+.result .acts { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.result .acts a { color: var(--muted); font-size: 13px; }
+.result .src { margin-left: auto; color: var(--faint); font-size: 12px; }
+.added { color: var(--good); font-weight: 500; }
+.more-row { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 20px; }
+.note { color: var(--faint); font-size: 12.5px; margin-top: 8px; }
+.note a { color: var(--muted); }
+.empty-find { background: var(--panel); border-radius: 12px; padding: 28px; color: var(--muted); text-align: center; }
+
 @media (max-width: 720px) {
+  .find { padding: 14px 16px 32px; }
+  .find-form { grid-template-columns: 1fr; }
   .top { padding: 14px 16px 0; }
   .pipeline, .board { padding-left: 16px; padding-right: 16px; }
   .banner { margin: 12px 16px 0; }
@@ -182,11 +220,16 @@ label { display: block; color: var(--muted); font-size: 12.5px; margin: 10px 0 4
 <body>
 <header class="top">
   <div class="brand">Job hunt</div>
-  <input id="search" class="search" type="search" placeholder="Search company, role or skill" aria-label="Search jobs">
+  <nav class="views" aria-label="Views">
+    <button class="view-btn on" data-view="board">My board</button>
+    <button class="view-btn" data-view="find">Find jobs</button>
+  </nav>
+  <input id="search" class="search" type="search" placeholder="Filter my board by company, role or skill" aria-label="Filter my board">
   <div class="spacer"></div>
   <button class="btn primary" id="addBtn">Add a job</button>
 </header>
 
+<div id="boardView">
 <section class="pipeline" aria-label="Applications by stage">
   <div class="pipe-bar" id="pipeBar"></div>
   <div class="pipe-legend" id="pipeLegend"></div>
@@ -194,6 +237,35 @@ label { display: block; color: var(--muted); font-size: 12.5px; margin: 10px 0 4
 <div id="banners"></div>
 
 <main class="board" id="board" aria-label="Job board"></main>
+</div>
+
+<div id="findView" class="find" hidden>
+  <form id="findForm" class="find-form">
+    <div><label for="qWhat">What kind of job</label>
+      <input id="qWhat" class="field" placeholder="python backend, AI engineer, data analyst…" required></div>
+    <div><label for="qWhere">Where</label>
+      <input id="qWhere" class="field" placeholder="Any location, or e.g. New York, TX"></div>
+    <label class="check"><input type="checkbox" id="qRemote"> Remote only</label>
+    <button class="btn primary" id="findBtn">Find jobs</button>
+  </form>
+  <div class="sources" id="sources">
+    <label class="check"><input type="checkbox" value="companies" checked> Companies I watch</label>
+    <label class="check"><input type="checkbox" value="remotive" checked> Remote jobs (Remotive)</label>
+    <label class="check" id="adzunaSrc"><input type="checkbox" value="adzuna" checked> Jobs across the US (Adzuna)</label>
+  </div>
+
+  <section class="watch" aria-label="Companies I watch">
+    <h3>Companies I watch</h3>
+    <div class="hint">Search their open jobs directly. Type a company name, or paste a link to one of its job pages.</div>
+    <div class="watch-row" id="watchList"></div>
+    <form class="watch-row" id="watchForm">
+      <input id="watchInput" class="field" placeholder="e.g. Stripe, or https://jobs.lever.co/company/…">
+      <button class="btn" id="watchBtn">Add company</button>
+    </form>
+  </section>
+
+  <div id="results"></div>
+</div>
 
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" aria-label="Job details" aria-hidden="true"></aside>
@@ -552,6 +624,122 @@ function showPreview() {
   };
 }
 
+// ---------- views ----------
+function showView(v) {
+  document.querySelectorAll(".view-btn").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
+  $("#boardView").hidden = v !== "board"; $("#findView").hidden = v !== "find";
+  $("#search").hidden = v !== "board";
+  if (v === "find") { loadWatch(); $("#qWhat").focus(); }
+  try { localStorage.setItem("jh-view", v); } catch (e) {}
+}
+document.querySelectorAll(".view-btn").forEach((b) => (b.onclick = () => showView(b.dataset.view)));
+
+// ---------- find jobs ----------
+const find = { id: null, jobs: [], total: 0, hasMore: false, added: new Set() };
+
+async function loadWatch() {
+  try {
+    const list = await api("/api/companies");
+    $("#watchList").innerHTML = list.length
+      ? list.map((c) => `<span class="wchip">${esc(c.name)} <small>${esc(c.board)}</small>
+          <button data-unwatch="${c.id}" aria-label="Stop watching ${esc(c.name)}">×</button></span>`).join("")
+      : `<span class="hint">No companies yet. Add a few you'd love to work at.</span>`;
+    document.querySelectorAll("[data-unwatch]").forEach((b) => (b.onclick = async () => {
+      try { await api(`/api/companies/${b.dataset.unwatch}`, { method: "DELETE" }); loadWatch(); }
+      catch (err) { toast(err.message, true); }
+    }));
+  } catch (err) { toast(err.message, true); }
+}
+
+$("#watchForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const v = $("#watchInput").value.trim(); if (!v) return;
+  const btn = $("#watchBtn"); btn.disabled = true; btn.innerHTML = `<span class="spin"></span>Looking`;
+  try {
+    const c = await api("/api/companies", { method: "POST", body: { name_or_link: v } });
+    toast(`Watching ${c.name}: ${c.open_jobs} open ${c.open_jobs === 1 ? "job" : "jobs"}`); $("#watchInput").value = ""; loadWatch();
+  } catch (err) { toast(err.message, true); }
+  finally { btn.disabled = false; btn.textContent = "Add company"; }
+};
+
+$("#findForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const sources = [...document.querySelectorAll("#sources input:checked")].map((i) => i.value);
+  if (!sources.length) return toast("Turn on at least one place to search", true);
+  const btn = $("#findBtn"); btn.disabled = true; btn.innerHTML = `<span class="spin"></span>Searching`;
+  $("#results").innerHTML = `<div class="empty-find"><span class="spin"></span>Searching and scoring jobs against your CV. This can take a few seconds.</div>`;
+  try {
+    const r = await api("/api/search", { method: "POST", body: {
+      query: $("#qWhat").value, location: $("#qWhere").value, remote_only: $("#qRemote").checked, sources } });
+    Object.assign(find, { id: r.search_id, jobs: r.jobs, total: r.total, hasMore: r.has_more, problems: r.problems });
+    find.added = new Set();
+    renderResults();
+  } catch (err) { $("#results").innerHTML = ""; toast(err.message, true); }
+  finally { btn.disabled = false; btn.textContent = "Find jobs"; }
+};
+
+async function showMore() {
+  const btn = $("#moreBtn"); btn.disabled = true; btn.innerHTML = `<span class="spin"></span>Loading`;
+  try {
+    const r = await api(`/api/search/${find.id}?offset=${find.jobs.length}`);
+    find.jobs = find.jobs.concat(r.jobs); find.hasMore = r.has_more;
+    renderResults(r.jobs.length);
+  } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = "Show 20 more"; }
+}
+
+function resultCard(j) {
+  const url = safeUrl(j.url);
+  const added = find.added.has(j.url);
+  return `<article class="card result">
+    <div class="company">${esc(j.company)}</div>
+    <div class="title">${esc(j.title)}</div>
+    ${ring(j.score)}
+    <div class="meta">${esc(j.location || "")}${j.posted_at ? `${j.location ? ", " : ""}posted ${ago(j.posted_at)}` : ""}</div>
+    ${j.matched?.length ? `<div class="chips">${chips(j.matched, "have", 4)}</div>` : ""}
+    ${j.missing?.length ? `<div class="gaps">Missing ${esc(j.missing.slice(0, 3).join(", "))}${j.missing.length > 3 ? ` and ${j.missing.length - 3} more` : ""}</div>` : ""}
+    <div class="acts">
+      ${added ? `<span class="added">On your board</span>` : `<button class="btn" data-add="${esc(j.url)}">Add to board</button>`}
+      ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">View posting</a>` : ""}
+      <span class="src">${esc(j.source)}</span>
+    </div></article>`;
+}
+
+function renderResults(justAdded = 0) {
+  const el = $("#results");
+  if (!find.total) {
+    el.innerHTML = `<div class="results-head"><h2>No new jobs found</h2></div>
+      <div class="empty-find">Try broader words (for example "engineer" instead of "senior backend engineer"),
+      clear the location, or add more companies to watch. Jobs already on your board are left out.</div>${problemsNote()}`;
+    return;
+  }
+  el.innerHTML = `<div class="results-head"><h2>Best matches for your CV</h2>
+      <span class="hint num">Showing ${find.jobs.length} of ${find.total}</span></div>
+    <div class="results">${find.jobs.map(resultCard).join("")}</div>
+    <div class="more-row">${find.hasMore
+      ? `<button class="btn" id="moreBtn">Show 20 more</button>`
+      : `<span class="hint">That's every match.</span>`}</div>
+    ${problemsNote()}
+    <div class="note">Remote listings from <a href="https://remotive.com" target="_blank" rel="noopener noreferrer">Remotive</a>${state.status.has_adzuna ? ` and US listings from <a href="https://www.adzuna.com" target="_blank" rel="noopener noreferrer">Adzuna</a> (Adzuna shows short summaries, so its scores are rougher)` : ""}.</div>`;
+  if ($("#moreBtn")) $("#moreBtn").onclick = showMore;
+  el.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => addResult(b)));
+  if (justAdded) el.querySelectorAll(".result")[find.jobs.length - justAdded]?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function problemsNote() {
+  return find.problems?.length
+    ? `<div class="note">Couldn't search: ${esc(find.problems.join("; "))}</div>` : "";
+}
+
+async function addResult(btn) {
+  const url = btn.dataset.add;
+  btn.disabled = true;
+  try {
+    await api("/api/search/save", { method: "POST", body: { search_id: find.id, url } });
+    find.added.add(url); btn.outerHTML = `<span class="added">On your board</span>`;
+    toast("Added to your board"); load();
+  } catch (err) { btn.disabled = false; toast(err.message, true); }
+}
+
 // ---------- start ----------
 (async () => {
   try {
@@ -559,7 +747,14 @@ function showPreview() {
     const b = [];
     if (!state.status.has_cv) b.push("Save your CV as data/cv.md in the project folder to get match scores.");
     $("#banners").innerHTML = b.map((t) => `<div class="banner">${esc(t)}</div>`).join("");
+    if (!state.status.has_adzuna) {
+      const a = $("#adzunaSrc"); a.querySelector("input").checked = false; a.querySelector("input").disabled = true;
+      a.title = "Add ADZUNA_APP_ID and ADZUNA_APP_KEY to .env to turn this on (free key at developer.adzuna.com)";
+      a.insertAdjacentHTML("beforeend", ` <span class="hint">needs a free key</span>`);
+    }
     await load();
+    let v = "board"; try { v = localStorage.getItem("jh-view") || "board"; } catch (e) {}
+    showView(v);
   } catch (err) { toast(err.message, true); }
 })();
 </script>

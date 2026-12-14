@@ -12,6 +12,7 @@ from .db import ApplicationStore
 from .errors import ConfigError, InvalidInputError
 from .fetcher import JobPosting, fetch_posting
 from .matcher import score_match
+from .search import JobSearch
 
 log = logging.getLogger(__name__)
 
@@ -24,12 +25,14 @@ class JobHuntTools:
         letters_dir: Path,
         writer: CoverLetterWriter,
         fetcher: Callable[[str], JobPosting] = fetch_posting,
+        search: JobSearch | None = None,
     ):
         self.store = store
         self.cv_path = Path(cv_path)
         self.letters_dir = Path(letters_dir)
         self.writer = writer
         self.fetcher = fetcher
+        self.search = search or JobSearch()
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "JobHuntTools":
@@ -38,6 +41,8 @@ class JobHuntTools:
             cv_path=settings.cv_path,
             letters_dir=settings.letters_dir,
             writer=CoverLetterWriter(model=settings.model, api_key=settings.api_key),
+            search=JobSearch(adzuna_id=settings.adzuna_id, adzuna_key=settings.adzuna_key,
+                             adzuna_country=settings.adzuna_country),
         )
 
     def _cv(self, cv_text: str | None = None) -> str:
@@ -118,3 +123,31 @@ class JobHuntTools:
     def reject_cover_letter(self, draft_id: int) -> dict[str, Any]:
         updated = self.store.decide_letter(draft_id, "rejected")
         return {"draft_id": draft_id, "status": updated["status"]}
+
+    # --- finding jobs -----------------------------------------------------
+    def search_jobs(self, query: str, location: str = "", remote_only: bool = False,
+                    sources: list[str] | None = None) -> dict[str, Any]:
+        """Search watched companies and job sites, ranked by CV match, 20 at a time."""
+        return self.search.search(
+            self._cv(), query, location, remote_only,
+            companies=self.store.list_companies(),
+            sources=sources or ["companies", "remotive", "adzuna"],
+            exclude_urls=self.store.saved_urls(),
+        )
+
+    def more_jobs(self, search_id: str, offset: int) -> dict[str, Any]:
+        return self.search.page(search_id, offset)
+
+    def save_search_result(self, search_id: str, url: str, status: str = "saved") -> dict[str, Any]:
+        job = self.search.get_result(search_id, url)
+        match = {"score": job.score, "matched": job.matched, "missing": job.missing,
+                 "summary": job.summary, "method": "skills"}
+        return self.save_application(job.company, job.title, url=job.url, status=status,
+                                     match_score=job.score, location=job.location,
+                                     description=job.text, match=match)
+
+    def watch_company(self, name_or_link: str) -> dict[str, Any]:
+        found = self.search.detect_board(name_or_link)
+        company = self.store.add_company(found["name"], found["board"], found["slug"])
+        company["open_jobs"] = found["open_jobs"]
+        return company

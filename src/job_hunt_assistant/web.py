@@ -56,6 +56,23 @@ class ApproveIn(BaseModel):
     edited_body: str | None = None
 
 
+class SearchIn(BaseModel):
+    query: str
+    location: str = ""
+    remote_only: bool = False
+    sources: list[str] = ["companies", "remotive", "adzuna"]
+
+
+class SaveResultIn(BaseModel):
+    search_id: str
+    url: str
+    status: str = "saved"
+
+
+class CompanyIn(BaseModel):
+    name_or_link: str
+
+
 def create_app(tools: JobHuntTools, has_api_key: bool,
                allowed_hosts: set[str] | None = None) -> FastAPI:
     app = FastAPI(title="Job Hunt Assistant", docs_url=None, redoc_url=None)
@@ -86,7 +103,8 @@ def create_app(tools: JobHuntTools, has_api_key: bool,
             has_cv = True
         except ConfigError:
             has_cv = False
-        return {"has_api_key": has_api_key, "has_cv": has_cv, "statuses": list(STATUSES)}
+        return {"has_api_key": has_api_key, "has_cv": has_cv, "statuses": list(STATUSES),
+                "has_adzuna": tools.search.has_adzuna}
 
     @app.get("/api/applications")
     def list_applications(status: str | None = None) -> dict[str, Any]:
@@ -136,6 +154,31 @@ def create_app(tools: JobHuntTools, has_api_key: bool,
     @app.post("/api/letters/{draft_id}/reject")
     def reject_letter(draft_id: int) -> dict[str, Any]:
         return tools.reject_cover_letter(draft_id)
+
+    @app.post("/api/search")
+    def search(body: SearchIn) -> dict[str, Any]:
+        return tools.search_jobs(body.query, body.location, body.remote_only, body.sources)
+
+    @app.get("/api/search/{search_id}")
+    def search_page(search_id: str, offset: int = 0) -> dict[str, Any]:
+        return tools.more_jobs(search_id, offset)
+
+    @app.post("/api/search/save")
+    def save_result(body: SaveResultIn) -> dict[str, Any]:
+        return tools.save_search_result(body.search_id, body.url, body.status)
+
+    @app.get("/api/companies")
+    def companies() -> list[dict[str, Any]]:
+        return tools.store.list_companies()
+
+    @app.post("/api/companies")
+    def add_company(body: CompanyIn) -> dict[str, Any]:
+        return tools.watch_company(body.name_or_link)
+
+    @app.delete("/api/companies/{company_id}")
+    def remove_company(company_id: int) -> dict[str, Any]:
+        tools.store.remove_company(company_id)
+        return {"deleted": company_id}
 
     return app
 

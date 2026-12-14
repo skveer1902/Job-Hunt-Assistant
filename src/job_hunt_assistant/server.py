@@ -100,6 +100,33 @@ def build_server(tools: JobHuntTools) -> MCPServer:
         with user_facing_errors():
             return tools.reject_cover_letter(draft_id)
 
+    @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True))
+    def search_jobs(query: str, location: str = "", remote_only: bool = False) -> dict[str, Any]:
+        """Search job openings at watched companies and on job sites, ranked by how well
+        they match the user's CV. Returns the best 20; use more_jobs for the next 20.
+        Jobs already in the tracker are left out."""
+        with user_facing_errors():
+            return tools.search_jobs(query, location, remote_only)
+
+    @mcp.tool(annotations=READ_ONLY)
+    def more_jobs(search_id: str, offset: int) -> dict[str, Any]:
+        """Get the next 20 results of an earlier search_jobs call (offset 20, 40, ...)."""
+        with user_facing_errors():
+            return tools.more_jobs(search_id, offset)
+
+    @mcp.tool(annotations=WRITES)
+    def save_search_result(search_id: str, url: str, status: str = "saved") -> dict[str, Any]:
+        """Add one search result to the tracker, with its match score and description."""
+        with user_facing_errors():
+            return tools.save_search_result(search_id, url, status)
+
+    @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, open_world_hint=True))
+    def watch_company(name_or_careers_link: str) -> dict[str, Any]:
+        """Add a company to the search watchlist. Finds its Greenhouse, Lever or Ashby job board
+        from its name or a link to one of its job pages."""
+        with user_facing_errors():
+            return tools.watch_company(name_or_careers_link)
+
     return mcp
 
 

@@ -37,6 +37,15 @@ CREATE TABLE IF NOT EXISTS status_history (
     changed_at     TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS watch_companies (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    name     TEXT NOT NULL,
+    board    TEXT NOT NULL,
+    slug     TEXT NOT NULL,
+    added_at TEXT NOT NULL,
+    UNIQUE (board, slug)
+);
+
 CREATE TABLE IF NOT EXISTS cover_letters (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     application_id INTEGER REFERENCES applications(id) ON DELETE SET NULL,
@@ -247,6 +256,35 @@ class ApplicationStore:
             if cur.rowcount == 0:
                 raise NotFoundError(f"No application with id {application_id}.")
         log.info("Deleted application %s", application_id)
+
+    def saved_urls(self) -> set[str]:
+        with self._connect() as conn:
+            return {r["url"] for r in conn.execute("SELECT url FROM applications WHERE url IS NOT NULL")}
+
+    # ----- company watchlist ----------------------------------------------
+
+    def add_company(self, name: str, board: str, slug: str) -> dict[str, Any]:
+        name = _require_text(name, "name")
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT INTO watch_companies (name, board, slug, added_at) VALUES (?, ?, ?, ?)
+                   ON CONFLICT(board, slug) DO UPDATE SET name = excluded.name""",
+                (name, board, slug, _now()),
+            )
+            row = conn.execute(
+                "SELECT * FROM watch_companies WHERE board = ? AND slug = ?", (board, slug)
+            ).fetchone()
+        return dict(row)
+
+    def list_companies(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute("SELECT * FROM watch_companies ORDER BY name COLLATE NOCASE")]
+
+    def remove_company(self, company_id: int) -> None:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM watch_companies WHERE id = ?", (company_id,))
+            if cur.rowcount == 0:
+                raise NotFoundError(f"No watched company with id {company_id}.")
 
     def summary(self) -> dict[str, int]:
         with self._connect() as conn:

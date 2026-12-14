@@ -98,3 +98,23 @@ def test_old_databases_get_new_columns(tmp_path):
     store = ApplicationStore(path)
     assert store.list_applications()[0]["company"] == "Old"
     assert store.save_application("New", "Job", location="Remote")["location"] == "Remote"
+
+
+def test_search_endpoints(client, tools):
+    from job_hunt_assistant.search import JobSearch
+
+    from .test_search import fake_get
+
+    tools.search = JobSearch(get_json=fake_get([]))
+    added = client.post("/api/companies", json={"name_or_link": "acme"}).json()
+    assert added["board"] == "greenhouse"
+    assert len(client.get("/api/companies").json()) == 1
+
+    first = client.post("/api/search", json={"query": "python", "sources": ["companies", "remotive"]}).json()
+    assert len(first["jobs"]) == 20 and first["has_more"]
+    more = client.get(f"/api/search/{first['search_id']}", params={"offset": 20}).json()
+    assert more["offset"] == 20 and more["jobs"]
+
+    saved = client.post("/api/search/save", json={"search_id": first["search_id"], "url": first["jobs"][0]["url"]}).json()
+    assert saved["created"] is True
+    assert client.delete(f"/api/companies/{added['id']}").status_code == 200

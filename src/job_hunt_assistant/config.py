@@ -25,6 +25,9 @@ class Settings:
     cv_path: Path
     letters_dir: Path
     log_level: str
+    adzuna_id: str | None = None
+    adzuna_key: str | None = None
+    adzuna_country: str = "us"
 
     @classmethod
     def from_env(cls, env_file: str | os.PathLike | None = ".env") -> "Settings":
@@ -37,6 +40,9 @@ class Settings:
             cv_path=Path(os.getenv("JOBHUNT_CV_PATH", "data/cv.md")),
             letters_dir=Path(os.getenv("JOBHUNT_LETTERS_DIR", "letters")),
             log_level=os.getenv("JOBHUNT_LOG_LEVEL", "INFO").upper(),
+            adzuna_id=os.getenv("ADZUNA_APP_ID") or None,
+            adzuna_key=os.getenv("ADZUNA_APP_KEY") or None,
+            adzuna_country=os.getenv("ADZUNA_COUNTRY", "us").lower(),
         )
 
 

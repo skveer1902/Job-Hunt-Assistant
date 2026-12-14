@@ -15,6 +15,9 @@ Claude Agent SDK and the Claude API.
 
 ## Features
 
+- **Find jobs for you.** Searches the companies you watch (their Greenhouse, Lever or Ashby
+  job boards), remote jobs on Remotive and, with a free key, jobs across the US on Adzuna.
+  Every opening is scored against your CV and shown best match first, 20 at a time.
 - **Fetch job postings** from any public URL. Reads schema.org `JobPosting` data when the
   site has it, and falls back to cleaned page text. Blocks private and internal addresses
   (SSRF protection), including after redirects.
@@ -38,6 +41,7 @@ src/job_hunt_assistant/
 ├── server.py        MCP server: registers 8 tools with annotations, maps errors
 ├── tools.py         Tool logic, independent of MCP (easy to test and reuse)
 ├── fetcher.py       httpx download, URL safety checks, HTML/JSON-LD parsing
+├── search.py        Job search: Greenhouse, Lever, Ashby, Remotive, Adzuna; ranking and paging
 ├── matcher.py       Skill extraction and CV scoring
 ├── cover_letter.py  Claude API call with an anti-fabrication prompt
 ├── db.py            SQLite store: applications, status history, letters
@@ -61,6 +65,10 @@ src/job_hunt_assistant/
 | `draft_cover_letter` | Tailored draft stored as **pending** | Yes |
 | `approve_cover_letter` | Save a pending draft (optionally edited) to `letters/` | Yes |
 | `reject_cover_letter` | Discard a pending draft | Yes |
+| `search_jobs` | Search watched companies and job sites, ranked by CV match, 20 at a time | No |
+| `more_jobs` | The next 20 results of a search | No |
+| `save_search_result` | Add a search result to the tracker | Yes |
+| `watch_company` | Add a company's job board to the watchlist | Yes |
 
 ## Setup
 
@@ -111,6 +119,17 @@ jobhunt ui          # opens http://127.0.0.1:8765
   stage changes, and cover letters. Drafts are editable and saved only when you approve them.
 
 ![Job details](docs/ui-details.png)
+
+**Find jobs:** type the kind of job you want, optionally a location or "Remote only", and the app
+searches every source, scores each opening against your CV and shows the best 20. **Show 20 more**
+loads the next 20. Click **Add to board** on the ones you want; jobs already on your board are
+left out of new searches. Add companies to watch by name or by pasting a link to one of their job
+pages; the app finds their Greenhouse, Lever or Ashby board.
+
+![Find jobs](docs/ui-find.png)
+
+LinkedIn and Indeed aren't included because their terms forbid automated scraping. Search
+results are cached for 30 minutes so paging and repeat searches don't hit the sites again.
 
 The server listens on `127.0.0.1` only and rejects requests whose `Host` isn't local, so the
 app isn't exposed to your network and other websites can't call it through your browser.
@@ -174,6 +193,8 @@ jobhunt letters approve 2
 | `JOBHUNT_CV_PATH` | `data/cv.md` | Your CV, as plain text or Markdown |
 | `JOBHUNT_LETTERS_DIR` | `letters` | Where approved letters are saved |
 | `JOBHUNT_LOG_LEVEL` | `INFO` | Logging level (logs go to stderr) |
+| `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | none | Optional: turn on US-wide search ([free key](https://developer.adzuna.com/)) |
+| `ADZUNA_COUNTRY` | `us` | Adzuna country code |
 
 ## Testing
 
@@ -181,7 +202,7 @@ jobhunt letters approve 2
 pytest --cov=job_hunt_assistant
 ```
 
-63 tests cover the database, URL safety rules, HTML parsing, scoring, the approval flow,
+80 tests cover the database, job search (each source's format, ranking, paging, filters),, URL safety rules, HTML parsing, scoring, the approval flow,
 the CLI, the web API (including the local-only check), the agent's permission rules, and an end-to-end test that starts the real MCP server
 and calls it over stdio. No test touches the network or the real Claude API (they use
 `httpx.MockTransport` and a fake client). GitHub Actions runs them on every push.
@@ -206,6 +227,7 @@ and calls it over stdio. No test touches the network or the real Claude API (the
 - Support postings that need JavaScript (Playwright)
 - Read the CV straight from PDF or DOCX
 - Weekly summary of applications and follow-up reminders
+- Saved searches that email you new matches
 - Embedding-based matching alongside the skill list
 
 ## License

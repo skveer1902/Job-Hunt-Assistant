@@ -84,4 +84,5 @@ def test_mcp_server_registers_all_tools(tools):
     assert names == {
         "fetch_job_posting", "score_cv_match", "save_application", "update_application_status",
         "list_applications", "draft_cover_letter", "approve_cover_letter", "reject_cover_letter",
+        "search_jobs", "more_jobs", "save_search_result", "watch_company",
     }
