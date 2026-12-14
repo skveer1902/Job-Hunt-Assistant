@@ -1,0 +1,96 @@
+"""Command line entry point: `jobhunt <command>`."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+
+from .config import Settings, setup_logging
+from .db import STATUSES
+from .errors import JobHuntError
+from .tools import JobHuntTools
+
+
+def _table(rows: list[dict], columns: list[str]) -> str:
+    if not rows:
+        return "(nothing yet)"
+    widths = {c: max(len(c), *(len(str(r.get(c) or "")) for r in rows)) for c in columns}
+    widths = {c: min(w, 40) for c, w in widths.items()}
+    line = "  ".join(c.upper().ljust(widths[c]) for c in columns)
+    out = [line, "-" * len(line)]
+    for r in rows:
+        out.append("  ".join(str(r.get(c) or "")[: widths[c]].ljust(widths[c]) for c in columns))
+    return "\n".join(out)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="jobhunt", description="Your job search, with Claude.")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("serve", help="run the MCP server (stdio), e.g. for Claude Desktop")
+
+    c = sub.add_parser("chat", help="chat with the agent in your terminal")
+    c.add_argument("prompt", nargs="?", help="optional first message, e.g. a job URL")
+
+    ls = sub.add_parser("list", help="list tracked applications")
+    ls.add_argument("--status", choices=STATUSES)
+
+    st = sub.add_parser("status", help="change an application's status")
+    st.add_argument("id", type=int)
+    st.add_argument("status", choices=STATUSES)
+    st.add_argument("--notes")
+
+    lt = sub.add_parser("letters", help="review cover letter drafts")
+    lt.add_argument("action", choices=["pending", "show", "approve", "reject"])
+    lt.add_argument("id", type=int, nargs="?")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    settings = Settings.from_env()
+    setup_logging(settings.log_level)
+
+    if args.command == "serve":
+        from .server import main as serve
+
+        serve()
+        return 0
+    if args.command == "chat":
+        from .agent import chat
+
+        asyncio.run(chat(settings, args.prompt))
+        return 0
+
+    tools = JobHuntTools.from_settings(settings)
+    try:
+        if args.command == "list":
+            data = tools.list_applications(args.status)
+            print(_table(data["applications"], ["id", "company", "title", "status", "match_score", "updated_at"]))
+            print("\n" + "  ".join(f"{k}: {v}" for k, v in data["counts"].items()))
+        elif args.command == "status":
+            app = tools.update_application_status(args.id, args.status, args.notes)
+            print(f"#{app['id']} {app['title']} at {app['company']} is now '{app['status']}'.")
+        elif args.command == "letters":
+            if args.action == "pending":
+                print(_table(tools.store.list_letters("pending"), ["id", "company", "title", "created_at"]))
+            else:
+                if args.id is None:
+                    print("Please give a draft id.", file=sys.stderr)
+                    return 2
+                if args.action == "show":
+                    print(tools.store.get_letter(args.id)["body"])
+                elif args.action == "approve":
+                    print(f"Saved to {tools.approve_cover_letter(args.id)['file_path']}")
+                else:
+                    tools.reject_cover_letter(args.id)
+                    print(f"Draft {args.id} rejected.")
+    except JobHuntError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

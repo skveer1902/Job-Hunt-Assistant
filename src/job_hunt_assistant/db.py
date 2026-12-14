@@ -1,0 +1,272 @@
+"""SQLite storage for applications, their status history and cover letters."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+from .errors import InvalidInputError, NotFoundError
+
+log = logging.getLogger(__name__)
+
+STATUSES = ("saved", "applied", "interviewing", "offer", "rejected", "withdrawn")
+LETTER_STATUSES = ("pending", "approved", "rejected")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS applications (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    company     TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    url         TEXT UNIQUE,
+    status      TEXT NOT NULL DEFAULT 'saved',
+    match_score INTEGER,
+    notes       TEXT,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS status_history (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    application_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+    status         TEXT NOT NULL,
+    changed_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cover_letters (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    application_id INTEGER REFERENCES applications(id) ON DELETE SET NULL,
+    company        TEXT NOT NULL,
+    title          TEXT NOT NULL,
+    body           TEXT NOT NULL,
+    status         TEXT NOT NULL DEFAULT 'pending',
+    file_path      TEXT,
+    created_at     TEXT NOT NULL,
+    decided_at     TEXT
+);
+"""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _require_text(value: str | None, name: str) -> str:
+    if value is None or not str(value).strip():
+        raise InvalidInputError(f"'{name}' must not be empty.")
+    return str(value).strip()
+
+
+def _check_status(status: str) -> str:
+    status = (status or "").strip().lower()
+    if status not in STATUSES:
+        raise InvalidInputError(
+            f"Unknown status '{status}'. Use one of: {', '.join(STATUSES)}."
+        )
+    return status
+
+
+def _check_score(score: int | None) -> int | None:
+    if score is None:
+        return None
+    try:
+        score = int(score)
+    except (TypeError, ValueError):
+        raise InvalidInputError("'match_score' must be a whole number from 0 to 100.")
+    if not 0 <= score <= 100:
+        raise InvalidInputError("'match_score' must be between 0 and 100.")
+    return score
+
+
+class ApplicationStore:
+    """Thin data-access layer. One short-lived connection per operation."""
+
+    def __init__(self, db_path: str | Path):
+        self.db_path = Path(db_path)
+        if str(db_path) != ":memory:":
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as conn:
+            conn.executescript(SCHEMA)
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    # ----- applications -------------------------------------------------
+
+    def save_application(
+        self,
+        company: str,
+        title: str,
+        url: str | None = None,
+        status: str = "saved",
+        match_score: int | None = None,
+        notes: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert an application, or update it if the same URL was saved before."""
+        company = _require_text(company, "company")
+        title = _require_text(title, "title")
+        status = _check_status(status)
+        match_score = _check_score(match_score)
+        url = url.strip() if url and url.strip() else None
+        now = _now()
+
+        with self._connect() as conn:
+            existing = None
+            if url:
+                existing = conn.execute(
+                    "SELECT * FROM applications WHERE url = ?", (url,)
+                ).fetchone()
+
+            if existing:
+                app_id = existing["id"]
+                conn.execute(
+                    """UPDATE applications
+                       SET company = ?, title = ?, status = ?,
+                           match_score = COALESCE(?, match_score),
+                           notes = COALESCE(?, notes), updated_at = ?
+                       WHERE id = ?""",
+                    (company, title, status, match_score, notes, now, app_id),
+                )
+                created = False
+                status_changed = existing["status"] != status
+            else:
+                cur = conn.execute(
+                    """INSERT INTO applications
+                       (company, title, url, status, match_score, notes, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (company, title, url, status, match_score, notes, now, now),
+                )
+                app_id = cur.lastrowid
+                created = True
+                status_changed = True
+
+            if status_changed:
+                conn.execute(
+                    "INSERT INTO status_history (application_id, status, changed_at) VALUES (?, ?, ?)",
+                    (app_id, status, now),
+                )
+
+        log.info("%s application %s (%s at %s)", "Saved" if created else "Updated", app_id, title, company)
+        result = self.get_application(app_id)
+        result["created"] = created
+        return result
+
+    def update_status(self, application_id: int, status: str, notes: str | None = None) -> dict[str, Any]:
+        status = _check_status(status)
+        now = _now()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM applications WHERE id = ?", (application_id,)
+            ).fetchone()
+            if not row:
+                raise NotFoundError(f"No application with id {application_id}.")
+            conn.execute(
+                "UPDATE applications SET status = ?, notes = COALESCE(?, notes), updated_at = ? WHERE id = ?",
+                (status, notes, now, application_id),
+            )
+            conn.execute(
+                "INSERT INTO status_history (application_id, status, changed_at) VALUES (?, ?, ?)",
+                (application_id, status, now),
+            )
+        log.info("Application %s is now '%s'", application_id, status)
+        return self.get_application(application_id)
+
+    def get_application(self, application_id: int) -> dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM applications WHERE id = ?", (application_id,)
+            ).fetchone()
+            if not row:
+                raise NotFoundError(f"No application with id {application_id}.")
+            history = conn.execute(
+                "SELECT status, changed_at FROM status_history WHERE application_id = ? ORDER BY id",
+                (application_id,),
+            ).fetchall()
+        app = dict(row)
+        app["history"] = [dict(h) for h in history]
+        return app
+
+    def list_applications(self, status: str | None = None) -> list[dict[str, Any]]:
+        query = "SELECT * FROM applications"
+        params: tuple = ()
+        if status:
+            query += " WHERE status = ?"
+            params = (_check_status(status),)
+        query += " ORDER BY updated_at DESC, id DESC"
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(query, params).fetchall()]
+
+    def summary(self) -> dict[str, int]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) AS n FROM applications GROUP BY status"
+            ).fetchall()
+        counts = {s: 0 for s in STATUSES}
+        counts.update({r["status"]: r["n"] for r in rows})
+        return counts
+
+    # ----- cover letters ------------------------------------------------
+
+    def add_letter_draft(
+        self, company: str, title: str, body: str, application_id: int | None = None
+    ) -> dict[str, Any]:
+        body = _require_text(body, "body")
+        if application_id is not None:
+            self.get_application(application_id)  # raises if it doesn't exist
+        with self._connect() as conn:
+            cur = conn.execute(
+                """INSERT INTO cover_letters (application_id, company, title, body, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (application_id, _require_text(company, "company"), _require_text(title, "title"), body, _now()),
+            )
+            draft_id = cur.lastrowid
+        return self.get_letter(draft_id)
+
+    def get_letter(self, draft_id: int) -> dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM cover_letters WHERE id = ?", (draft_id,)).fetchone()
+        if not row:
+            raise NotFoundError(f"No cover letter draft with id {draft_id}.")
+        return dict(row)
+
+    def list_letters(self, status: str | None = None) -> list[dict[str, Any]]:
+        query = "SELECT * FROM cover_letters"
+        params: tuple = ()
+        if status:
+            if status not in LETTER_STATUSES:
+                raise InvalidInputError(f"Unknown letter status '{status}'.")
+            query += " WHERE status = ?"
+            params = (status,)
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(query + " ORDER BY id DESC", params).fetchall()]
+
+    def decide_letter(
+        self, draft_id: int, status: str, body: str | None = None, file_path: str | None = None
+    ) -> dict[str, Any]:
+        if status not in ("approved", "rejected"):
+            raise InvalidInputError("A draft can only be 'approved' or 'rejected'.")
+        letter = self.get_letter(draft_id)
+        if letter["status"] != "pending":
+            raise InvalidInputError(f"Draft {draft_id} was already {letter['status']}.")
+        with self._connect() as conn:
+            conn.execute(
+                """UPDATE cover_letters
+                   SET status = ?, body = COALESCE(?, body), file_path = ?, decided_at = ?
+                   WHERE id = ?""",
+                (status, body, file_path, _now(), draft_id),
+            )
+        return self.get_letter(draft_id)

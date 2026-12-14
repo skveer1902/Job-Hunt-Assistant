@@ -1,0 +1,22 @@
+flowchart LR
+    U([You]) -->|chat / job URL| A
+    subgraph Clients
+        A[Terminal agent<br/>Claude Agent SDK]
+        D[Claude Desktop /<br/>any MCP client]
+    end
+    A -->|MCP over stdio| S
+    D -->|MCP over stdio| S
+    subgraph S[job-hunt-assistant MCP server]
+        T1[fetch_job_posting]
+        T2[score_cv_match]
+        T3[save_application<br/>update / list]
+        T4[draft_cover_letter]
+        T5[approve_cover_letter]
+    end
+    T1 -->|httpx + SSRF checks| W[(Job board<br/>web page)]
+    T2 --> CV[/data/cv.md/]
+    T3 --> DB[(SQLite<br/>applications +<br/>status history)]
+    T4 -->|Messages API| C{{Claude API}}
+    T4 -->|pending draft| DB
+    A -.->|asks you y/N first| T5
+    T5 --> L[/letters/*.md/]

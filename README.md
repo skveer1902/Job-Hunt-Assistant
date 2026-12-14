@@ -1,0 +1,183 @@
+# Job Hunt Assistant
+
+![tests](https://github.com/skveer1902/job-hunt-assistant/actions/workflows/tests.yml/badge.svg)
+![python](https://img.shields.io/badge/python-3.10%2B-blue)
+![MCP](https://img.shields.io/badge/MCP-2.x-purple)
+
+An **MCP server** and **Claude agent** for your job search. Give it a job posting URL and it
+fetches the posting, scores how well your CV matches it, lists your skill gaps, tracks the
+application in SQLite and drafts a tailored cover letter that **you approve before it is saved**.
+
+Built with Python, the [Model Context Protocol](https://modelcontextprotocol.io), the
+Claude Agent SDK and the Claude API.
+
+> **Demo:** _add a short GIF here_ (`docs/demo.gif`) of `jobhunt chat <job-url>` running.
+
+## Features
+
+- **Fetch job postings** from any public URL. Reads schema.org `JobPosting` data when the
+  site has it, and falls back to cleaned page text. Blocks private and internal addresses
+  (SSRF protection), including after redirects.
+- **Score your CV** from 0 to 100 against a posting, with matched skills, missing skills and
+  required years. Deterministic and unit-tested, so the same input always gives the same score.
+- **Track applications** in SQLite with a full status history
+  (saved, applied, interviewing, offer, rejected, withdrawn).
+- **Draft cover letters** with Claude, using only facts from your CV. Drafts stay *pending*
+  until you approve or edit them, and only then are written to `letters/`.
+- **Two ways to use it:** a terminal agent (Claude Agent SDK), or plug the MCP server into
+  Claude Desktop or any other MCP client.
+
+## Architecture
+
+![Architecture](docs/architecture.png)
+
+```
+src/job_hunt_assistant/
+├── server.py        MCP server: registers 8 tools with annotations, maps errors
+├── tools.py         Tool logic, independent of MCP (easy to test and reuse)
+├── fetcher.py       httpx download, URL safety checks, HTML/JSON-LD parsing
+├── matcher.py       Skill extraction and CV scoring
+├── cover_letter.py  Claude API call with an anti-fabrication prompt
+├── db.py            SQLite store: applications, status history, letters
+├── agent.py         Claude Agent SDK client with a human-approval gate
+├── cli.py           `jobhunt` command
+├── config.py        Settings from environment / .env, logging to stderr
+└── errors.py        User-facing error types
+```
+
+### MCP tools
+
+| Tool | What it does | Writes data? |
+|---|---|---|
+| `fetch_job_posting` | Title, company, location and clean text from a URL | No |
+| `score_cv_match` | 0–100 score, matched skills, gaps, years required | No |
+| `save_application` | Save or update an application (upsert by URL) | Yes |
+| `update_application_status` | Change status, recorded in history | Yes |
+| `list_applications` | All applications plus counts per status | No |
+| `draft_cover_letter` | Tailored draft stored as **pending** | Yes |
+| `approve_cover_letter` | Save a pending draft (optionally edited) to `letters/` | Yes |
+| `reject_cover_letter` | Discard a pending draft | Yes |
+
+## Setup
+
+Requires Python 3.10+ and an [Anthropic API key](https://console.anthropic.com/).
+
+**Windows (PowerShell)**
+```powershell
+git clone https://github.com/skveer1902/job-hunt-assistant.git
+cd job-hunt-assistant
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+copy .env.example .env          # then put your API key in .env
+copy data\cv.example.md data\cv.md   # then replace with your own CV
+```
+
+**macOS / Linux**
+```bash
+git clone https://github.com/skveer1902/job-hunt-assistant.git
+cd job-hunt-assistant
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env && cp data/cv.example.md data/cv.md
+```
+
+Your `.env`, CV, database and letters are in `.gitignore`, so they never get committed.
+
+## Usage
+
+### 1. Terminal agent
+
+```bash
+jobhunt chat "https://boards.example.com/jobs/12345"
+```
+
+Claude fetches the posting, scores your CV, summarises your strengths and gaps and saves the
+application. Ask it for a cover letter and it shows you the draft; when it tries to save it,
+the app asks **you** `Save cover letter draft 1 as final? [y/N]`.
+
+The agent can only use the job hunt tools: built-in tools such as the shell and file editing
+are turned off, and any other tool call is denied.
+
+### 2. Claude Desktop (or another MCP client)
+
+Add this to `claude_desktop_config.json`
+(Windows: `%APPDATA%\Claude\claude_desktop_config.json`), using your own paths:
+
+```json
+{
+  "mcpServers": {
+    "job-hunt": {
+      "command": "C:\\MyFolder\\Projects\\job-hunt-assistant\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "job_hunt_assistant.server"],
+      "env": {
+        "ANTHROPIC_API_KEY": "your-key-here",
+        "JOBHUNT_DB_PATH": "C:\\MyFolder\\Projects\\job-hunt-assistant\\data\\jobhunt.db",
+        "JOBHUNT_CV_PATH": "C:\\MyFolder\\Projects\\job-hunt-assistant\\data\\cv.md",
+        "JOBHUNT_LETTERS_DIR": "C:\\MyFolder\\Projects\\job-hunt-assistant\\letters"
+      }
+    }
+  }
+}
+```
+
+Restart Claude Desktop and ask: *"Check this job against my CV and track it: &lt;url&gt;"*.
+
+### 3. Plain commands
+
+```bash
+jobhunt list                       # all applications with counts
+jobhunt list --status applied
+jobhunt status 3 interviewing --notes "Call with Sam on Friday"
+jobhunt letters pending            # drafts waiting for review
+jobhunt letters show 2
+jobhunt letters approve 2
+```
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | none | Needed for cover letters and the terminal agent |
+| `JOBHUNT_MODEL` | `claude-sonnet-5-5` | Claude model to use |
+| `JOBHUNT_DB_PATH` | `data/jobhunt.db` | SQLite database |
+| `JOBHUNT_CV_PATH` | `data/cv.md` | Your CV, as plain text or Markdown |
+| `JOBHUNT_LETTERS_DIR` | `letters` | Where approved letters are saved |
+| `JOBHUNT_LOG_LEVEL` | `INFO` | Logging level (logs go to stderr) |
+
+## Testing
+
+```bash
+pytest --cov=job_hunt_assistant
+```
+
+54 tests cover the database, URL safety rules, HTML parsing, scoring, the approval flow,
+the CLI, the agent's permission rules, and an end-to-end test that starts the real MCP server
+and calls it over stdio. No test touches the network or the real Claude API (they use
+`httpx.MockTransport` and a fake client). GitHub Actions runs them on every push.
+
+## Design choices
+
+- **Why separate tools?** Each tool does one thing with a clear input and output, so Claude
+  can combine them freely (score without saving, save without a letter) and each is easy to test.
+- **Why is scoring not an LLM call?** It is fast, free, repeatable and testable. Claude adds
+  the judgement on top, using the structured matched/missing lists.
+- **Human in the loop.** Letters go out under your name, so nothing is final until you
+  approve it. The MCP tool marks this, and the terminal agent enforces it with a permission
+  callback.
+- **Safe inputs.** URLs are checked for scheme, host and private IP ranges, including after
+  redirects; responses are size-limited and timed out. Bad inputs return clear error messages
+  that Claude can act on, not stack traces.
+- **No secrets in code.** Keys come from the environment or `.env`, which is git-ignored.
+- **Logs go to stderr**, because stdout carries the MCP protocol.
+
+## Roadmap
+
+- Support postings that need JavaScript (Playwright)
+- Read the CV straight from PDF or DOCX
+- Weekly summary of applications and follow-up reminders
+- Embedding-based matching alongside the skill list
+
+## License
+
+MIT
