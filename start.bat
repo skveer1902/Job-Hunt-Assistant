@@ -6,13 +6,12 @@ if not exist ".venv\Scripts\jobhunt.exe" (
   pause
   exit /b 1
 )
-rem Already running (for example in the window setup.bat opened)? Then just open it.
-powershell -NoProfile -Command "try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:8765/api/status | Out-Null; exit 0 } catch { exit 1 }"
+rem Close a copy that is already running, so updates can be installed and loaded.
+tasklist /FI "IMAGENAME eq jobhunt.exe" 2>nul | find /I "jobhunt.exe" >nul
 if %errorlevel%==0 (
-  echo Job Hunt Assistant is already running. Opening it in your browser.
-  start "" http://127.0.0.1:8765
-  timeout /t 3 >nul
-  exit /b 0
+  echo Restarting Job Hunt Assistant...
+  taskkill /IM jobhunt.exe /T /F >nul 2>&1
+  timeout /t 2 >nul
 )
 echo Checking for updates to the app's packages...
 ".venv\Scripts\python.exe" -m pip install --quiet --disable-pip-version-check -e .

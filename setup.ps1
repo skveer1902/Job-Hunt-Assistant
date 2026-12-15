@@ -81,10 +81,12 @@ if (-not (Test-Path $venvPy)) {
     & $py[0] @pyArgs -m venv .venv
     if ($LASTEXITCODE -ne 0) { Fail "Could not create the virtual environment." }
 }
+# A running copy of the app locks its files, so close it before updating.
+try { & taskkill /IM jobhunt.exe /T /F 2>$null | Out-Null } catch { }
 Step "Installing packages (the first time takes a minute or two)"
 & $venvPy -m pip install --quiet --upgrade pip
 & $venvPy -m pip install --quiet -e ".[dev]"
-if ($LASTEXITCODE -ne 0) { Fail "Package installation failed. Check your internet connection and run setup.bat again." }
+if ($LASTEXITCODE -ne 0) { Fail "Package installation failed. If the app is open in another window, close that window, then run setup.bat again. Otherwise check your internet connection." }
 
 # 3. AI key -> .env (typed here, hidden, never shown or sent anywhere else)
 if (-not (Test-Path ".env")) {
