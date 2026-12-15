@@ -68,15 +68,24 @@ class Settings:
         )
 
 
-def setup_logging(level: str = "INFO") -> None:
+def setup_logging(level: str = "INFO", log_file: str | None = None) -> None:
     """Log to stderr only.
 
     The MCP stdio transport uses stdout for protocol messages, so anything
     printed there would corrupt the connection.
     """
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stderr)]
+    if log_file:
+        try:
+            from logging.handlers import RotatingFileHandler
+
+            Path(log_file).parent.mkdir(parents=True, exist_ok=True)
+            handlers.append(RotatingFileHandler(log_file, maxBytes=1_000_000, backupCount=2, encoding="utf-8"))
+        except OSError:
+            pass  # logging to a file is a convenience; never block the app on it
     logging.basicConfig(
         level=getattr(logging, level, logging.INFO),
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-        stream=sys.stderr,
+        handlers=handlers,
         force=True,
     )

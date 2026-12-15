@@ -209,8 +209,11 @@ class JobSearch:
     @staticmethod
     def _http_get_json(url: str, params: dict | None = None) -> Any:
         headers = {"User-Agent": "JobHuntAssistant/0.1 (personal job search)"}
-        with httpx.Client(timeout=TIMEOUT, follow_redirects=True, headers=headers) as client:
-            res = client.get(url, params=params)
+        try:
+            with httpx.Client(timeout=TIMEOUT, follow_redirects=True, headers=headers) as client:
+                res = client.get(url, params=params)
+        except httpx.HTTPError as exc:
+            raise FetchError(f"couldn't connect ({exc.__class__.__name__}: {exc})") from exc
         if res.status_code == 404:
             raise FetchError("not found")
         if res.status_code >= 400:
@@ -258,11 +261,18 @@ class JobSearch:
         else:
             slug = re.sub(r"[^a-z0-9]+", "", value.lower())
             candidates = [(b, slug) for b in BOARDS]
+        network_errors: list[str] = []
         for board, slug in candidates:
             try:
                 jobs = self.fetch_board(board, slug)
-            except (FetchError, httpx.HTTPError, ValueError) as exc:
+            except FetchError as exc:
+                if str(exc) != "not found":
+                    network_errors.append(f"{board}: {exc}")
                 log.info("No %s board for %s (%s)", board, slug, exc)
+                continue
+            except Exception as exc:  # network, SSL, bad JSON...
+                network_errors.append(f"{board}: {exc.__class__.__name__}: {exc}")
+                log.warning("Looking up %s on %s failed: %r", slug, board, exc)
                 continue
             if not link:
                 name = value if value != value.lower() else value.title()
@@ -271,9 +281,14 @@ class JobSearch:
             else:
                 name = slug.replace("-", " ").title()
             return {"board": board, "slug": slug, "name": name, "open_jobs": len(jobs)}
+        if len(network_errors) == len(candidates):
+            raise FetchError(
+                f"Couldn't reach the job boards to look up '{value}' ({network_errors[0]}). "
+                "Check your internet connection; antivirus or a VPN can also block the app.")
         raise InvalidInputError(
-            f"Couldn't find a Greenhouse, Lever or Ashby job board for '{value}'. "
-            "Open the company's careers page, click a job, and paste that page's link here."
+            f"'{value}' doesn't post jobs on Greenhouse, Lever or Ashby, the boards this app can read. "
+            "Big companies like Google, Microsoft or Amazon use their own sites. If the company uses one of these "
+            "boards under another name, open one of its job pages and paste that link here."
         )
 
     # -- remote and broad sources
@@ -323,6 +338,10 @@ class JobSearch:
                 except Exception as exc:  # one broken source shouldn't sink the search
                     log.warning("Search source %s failed: %s", name, exc)
                     problems.append(f"{name}: {exc}")
+
+        if not found and problems and len(problems) == len(tasks):
+            raise FetchError("Couldn't reach any job source (" + problems[0] + "). Check your internet "
+                             "connection; antivirus or a VPN can also block the app.")
 
         excluded = {u for u in exclude_urls if u}
         seen: set[str] = set()

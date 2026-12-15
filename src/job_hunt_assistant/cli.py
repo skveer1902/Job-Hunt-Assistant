@@ -58,7 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     settings = Settings.from_env()
-    setup_logging(settings.log_level)
+    # The web app also keeps a log file (data/logs/jobhunt.log) to help track down problems.
+    setup_logging(settings.log_level, log_file="data/logs/jobhunt.log" if args.command == "ui" else None)
 
     if args.command == "serve":
         from .server import main as serve

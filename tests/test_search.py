@@ -134,8 +134,18 @@ def test_detect_board_by_name_and_link():
     assert s.detect_board("Initech")["board"] == "ashby"
     found = s.detect_board("https://jobs.lever.co/globex/abc")
     assert found["board"] == "lever" and found["open_jobs"] == 1
-    with pytest.raises(InvalidInputError, match="Couldn't find"):
+    with pytest.raises(InvalidInputError, match="doesn't post jobs on Greenhouse"):
         s.detect_board("Nonexistent Corp")
+
+
+def test_network_problems_are_reported_not_hidden():
+    def offline(url, params=None):
+        raise ConnectionError("SSL: CERTIFICATE_VERIFY_FAILED")
+    s = JobSearch(get_json=offline)
+    with pytest.raises(FetchError, match="Couldn't reach the job boards.*CERTIFICATE_VERIFY_FAILED"):
+        s.detect_board("Stripe")
+    with pytest.raises(FetchError, match="Couldn't reach any job source.*CERTIFICATE_VERIFY_FAILED"):
+        s.search(CV, "python", sources=["remotive"])
 
 
 def test_bad_input():
