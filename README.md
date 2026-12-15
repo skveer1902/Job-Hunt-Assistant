@@ -227,6 +227,20 @@ alerts) are ignored.
 
 ![Tracker](docs/ui-tracker.png)
 
+## Applying: split view and My details
+
+Click any job link (on a card, in a job's details, in search or email results) and the app opens a
+**split view**: your details on the left, the job posting on the right. Click a detail to copy it,
+then paste it into the application form. Most job sites (LinkedIn, Workday, Greenhouse) refuse to
+be shown inside another page, so the app checks first; when a site refuses, the posting opens in a
+window sized to the right half of your screen instead, and your details stay on the left.
+Ctrl+click opens a normal tab.
+
+**My details** holds what application forms ask for again and again: names, email, phone, address,
+LinkedIn, GitHub, current role, salary expectation, start date, work authorization and sponsorship,
+education, a short "about me", voluntary self-identification, and any fields of your own. It saves
+as you type, to `data/profile.json` on your computer (never uploaded).
+
 ## Choosing the AI: Gemini or Claude
 
 The **AI** dropdown at the top of the app chooses which model writes cover letters (and which one
@@ -291,7 +305,7 @@ One-time setup (about 5 minutes):
 pytest --cov=job_hunt_assistant
 ```
 
-144 tests cover the Gemini/Claude choice, the database, application emails modelled on real ones (confirmations,
+163 tests cover the Gemini/Claude choice, the database, application emails modelled on real ones (confirmations,
 rejections hidden behind friendly subjects, interview invites, offers), job search (each source's format, ranking, paging, filters),
 reading job alert emails (each sender's real layout, fit scores, merging repeats),, URL safety rules, HTML parsing, scoring, the approval flow,
 the CLI, the web API (including the local-only check), the agent's permission rules, and an end-to-end test that starts the real MCP server

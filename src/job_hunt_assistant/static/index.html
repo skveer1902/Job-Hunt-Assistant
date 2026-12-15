@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Job hunt</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M23 17v-4a5 5 0 0 1 5-5h8a5 5 0 0 1 5 5v4' fill='none' stroke='%238fa2ff' stroke-width='5'/%3E%3Crect x='5' y='17' width='54' height='40' rx='8' fill='%238fa2ff'/%3E%3Crect x='5' y='33' width='54' height='4' fill='%23131922'/%3E%3Crect x='27' y='29' width='10' height='12' rx='2.5' fill='%23131922'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -34,6 +35,7 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 body { background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.45; }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -274,7 +276,39 @@ details.table summary { color: var(--muted); cursor: pointer; font-size: 12.5px;
 details.table table { border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
 details.table td, details.table th { padding: 3px 12px 3px 0; text-align: left; font-variant-numeric: tabular-nums; }
 
+/* ---------- split view + my details ---------- */
+.split { position: fixed; inset: 0; z-index: 40; display: grid; grid-template-columns: 360px 1fr; background: var(--bg); }
+.kit { background: var(--panel); border-right: 1px solid var(--line); padding: 16px 16px 30px; overflow-y: auto; }
+.kit-head { display: flex; justify-content: space-between; gap: 10px; }
+.kit-head .close { position: static; }
+.kit-title { font-weight: 600; font-size: 16px; line-height: 1.3; }
+.kit-actions { display: flex; gap: 14px; align-items: center; margin-top: 8px; font-size: 13px; }
+.kit-actions a { color: var(--primary); }
+.kit h4 { margin: 14px 0 6px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.copyrow { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; width: 100%; text-align: left; background: var(--card);
+  border: 1px solid transparent; border-radius: 8px; padding: 7px 10px; margin-bottom: 6px; cursor: pointer; color: var(--text); font: inherit; }
+.copyrow:hover { border-color: var(--line); background: var(--card-hi); }
+.copyrow .k { color: var(--faint); font-size: 11.5px; }
+.copyrow .v { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.copyrow .c { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--muted); font-size: 12px; }
+.copyrow.done .c { color: var(--good); }
+.pane { position: relative; background: #fff; }
+.pane iframe { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+.pane .blocked { position: absolute; inset: 0; background: var(--bg); display: grid; place-items: center; padding: 24px; text-align: center; }
+.pane .blocked > div { max-width: 460px; }
+.pane .blocked h2 { margin: 0 0 8px; font-size: 18px; }
+.details-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 14px; margin-top: 14px; }
+.drow { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; margin-bottom: 10px; }
+.drow label { grid-column: 1 / -1; margin: 0; }
+.drow .field { padding: 7px 10px; }
+.drow textarea { min-height: 70px; }
+.copybtn { border: 1px solid var(--line); background: var(--card); border-radius: var(--radius-ctl); padding: 6px 10px; cursor: pointer; color: var(--muted); }
+.copybtn:hover { color: var(--text); }
+.custom-row { display: grid; grid-template-columns: 1fr 1.4fr auto auto; gap: 6px; margin-bottom: 8px; }
+
 @media (max-width: 720px) {
+  .split { grid-template-columns: 1fr; grid-template-rows: 45vh 55vh; }
+  .custom-row { grid-template-columns: 1fr; }
   .two { grid-template-columns: 1fr; }
   .funnel { grid-template-columns: 100px 1fr; }
   .prefs { grid-template-columns: 1fr; }
@@ -297,6 +331,7 @@ details.table td, details.table th { padding: 3px 12px 3px 0; text-align: left; 
     <button class="view-btn" data-view="find">Find jobs</button>
     <button class="view-btn" data-view="email">From email</button>
     <button class="view-btn" data-view="tracker">Tracker</button>
+    <button class="view-btn" data-view="details">My details</button>
   </nav>
   <input id="search" class="search" type="search" placeholder="Filter my board by company, role or skill" aria-label="Filter my board">
   <div class="spacer"></div>
@@ -345,6 +380,23 @@ details.table td, details.table th { padding: 3px 12px 3px 0; text-align: left; 
 
 <div id="emailView" class="find" hidden></div>
 <div id="trackerView" class="find" hidden></div>
+<div id="detailsView" class="find" hidden></div>
+
+<div id="split" class="split" hidden role="dialog" aria-label="Job posting with your details">
+  <aside class="kit">
+    <div class="kit-head">
+      <div><div class="company" id="splitCompany"></div><div class="kit-title" id="splitTitle"></div></div>
+      <button class="close" id="splitClose" aria-label="Close split view">×</button>
+    </div>
+    <div class="kit-actions">
+      <a id="splitNewTab" target="_blank" rel="noopener noreferrer">Open in a new tab</a>
+      <button class="goal-edit" id="splitEdit">Edit my details</button>
+    </div>
+    <div class="hint" style="margin:6px 0 10px">Click a value to copy it, then paste it into the form.</div>
+    <div id="kitList"></div>
+  </aside>
+  <section class="pane" id="splitPane"></section>
+</div>
 
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" aria-label="Job details" aria-hidden="true"></aside>
@@ -492,7 +544,7 @@ function card(a) {
     <div class="meta">${esc(a.location || "")}</div>
     ${m.matched?.length ? `<div class="chips">${chips(m.matched, "have", 3)}</div>` : ""}
     ${m.missing?.length ? `<div class="gaps">Missing ${esc(m.missing.slice(0, 3).join(", "))}${m.missing.length > 3 ? ` and ${m.missing.length - 3} more` : ""}</div>` : ""}
-    <div class="foot"><span>${ago(a.updated_at)}</span>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-stop>Posting</a>` : ""}</div>
+    <div class="foot"><span>${ago(a.updated_at)}</span>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-stop class="job-link" data-title="${esc(a.title)}" data-company="${esc(a.company)}">Posting</a>` : ""}</div>
   </article>`;
 }
 
@@ -558,7 +610,7 @@ async function openDrawer(id) {
     <button class="close" id="closeDrawer" aria-label="Close">×</button>
     <div class="sub">${esc(a.company)}${a.location ? ", " + esc(a.location) : ""}</div>
     <h2>${esc(a.title)}</h2>
-    ${url ? `<div class="sub"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open the job posting</a></div>` : ""}
+    ${url ? `<div class="sub"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="job-link" data-title="${esc(a.title)}" data-company="${esc(a.company)}">Open the job posting</a></div>` : ""}
 
     <div class="scorebox">${ring(a.match_score, 76)}<p>${esc(m.summary || "This job hasn't been scored against your CV.")}</p></div>
 
@@ -709,6 +761,8 @@ function showView(v) {
   $("#boardView").hidden = v !== "board"; $("#findView").hidden = v !== "find";
   $("#emailView").hidden = v !== "email";
   $("#trackerView").hidden = v !== "tracker";
+  $("#detailsView").hidden = v !== "details";
+  if (v === "details") openDetails();
   if (v === "tracker") openTracker();
   if (v === "email") openEmail();
   $("#search").hidden = v !== "board";
@@ -782,7 +836,7 @@ function resultCard(j) {
     ${j.missing?.length ? `<div class="gaps">Missing ${esc(j.missing.slice(0, 3).join(", "))}${j.missing.length > 3 ? ` and ${j.missing.length - 3} more` : ""}</div>` : ""}
     <div class="acts">
       ${added ? `<span class="added">On your board</span>` : `<button class="btn" data-add="${esc(j.url)}">Add to board</button>`}
-      ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">View posting</a>` : ""}
+      ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="job-link" data-title="${esc(j.title)}" data-company="${esc(j.company)}">View posting</a>` : ""}
       <span class="src">${esc(j.source)}</span>
     </div></article>`;
 }
@@ -941,7 +995,7 @@ function emailCard(j) {
     <div class="acts">
       <button class="btn" data-ej-add="${j.id}">Add to board</button>
       <button class="btn ghost" data-ej-dis="${j.id}">Not for me</button>
-      ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">View job</a>` : ""}
+      ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="job-link" data-title="${esc(j.title)}" data-company="${esc(j.company)}">View job</a>` : ""}
       <span class="src">${esc(j.source)}</span>
     </div></article>`;
 }
@@ -1166,6 +1220,144 @@ $("#aiSel").onchange = async (e) => {
     if (state.openId) openDrawer(state.openId);
   } catch (err) { toast(err.message, true); renderAI(); }
 };
+
+// ---------- my details ----------
+let profile = null, saveTimer = null;
+
+async function getProfile() {
+  if (!profile) profile = await api("/api/profile");
+  return profile;
+}
+
+async function copyText(text, el) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (e) {
+    const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t);
+    t.select(); document.execCommand("copy"); t.remove();
+  }
+  if (el) { el.classList.add("done"); setTimeout(() => el.classList.remove("done"), 1200); }
+  toast("Copied");
+}
+
+async function openDetails() {
+  try { await getProfile(); } catch (err) { return toast(err.message, true); }
+  const groups = {};
+  profile.fields.forEach((f) => (groups[f.group] = groups[f.group] || []).push(f));
+  $("#detailsView").innerHTML = `
+    <div class="email-bar"><h2 style="margin:0;font-size:20px">My details</h2>
+      <span class="hint">Saved on your computer only. Copy buttons put a value on your clipboard for application forms.</span></div>
+    <div class="details-grid">
+      ${Object.entries(groups).map(([g, fields]) => `<section class="panel" style="margin-top:0"><div class="head"><h2>${esc(g)}</h2></div>
+        ${fields.map((f) => `<div class="drow"><label for="pf_${f.key}">${esc(f.label)}</label>
+          ${f.key === "summary"
+            ? `<textarea id="pf_${f.key}" class="field" data-key="${f.key}" placeholder="${esc(f.hint)}">${esc(f.value)}</textarea>`
+            : `<input id="pf_${f.key}" class="field" data-key="${f.key}" value="${esc(f.value)}" placeholder="${esc(f.hint)}">`}
+          <button class="copybtn" data-copy-for="pf_${f.key}">Copy</button></div>`).join("")}
+      </section>`).join("")}
+      <section class="panel" style="margin-top:0"><div class="head"><h2>Your own fields</h2><span class="hint">Anything else forms ask you</span></div>
+        <div id="customRows">${profile.custom.map(customRow).join("")}</div>
+        <button class="btn" id="addCustom">Add a field</button></section>
+    </div>`;
+  const el = $("#detailsView");
+  el.querySelectorAll("[data-key]").forEach((i) => (i.oninput = scheduleSave));
+  el.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-copy-for]");
+    if (b) { const v = $("#" + b.dataset.copyFor).value; if (v) copyText(v); else toast("Nothing to copy yet", true); }
+    const rm = e.target.closest("[data-rm-custom]");
+    if (rm) { rm.closest(".custom-row").remove(); scheduleSave(); }
+  });
+  $("#addCustom").onclick = () => {
+    $("#customRows").insertAdjacentHTML("beforeend", customRow({ label: "", value: "" }));
+    $("#customRows").lastElementChild.querySelector("input").focus();
+  };
+  $("#customRows").addEventListener("input", scheduleSave);
+}
+
+function customRow(c) {
+  const id = "cu_" + Math.random().toString(36).slice(2, 8);
+  return `<div class="custom-row"><input class="field cu-label" value="${esc(c.label)}" placeholder="Label, e.g. LeetCode">
+    <input id="${id}" class="field cu-value" value="${esc(c.value)}" placeholder="Value">
+    <button class="copybtn" data-copy-for="${id}">Copy</button><button class="copybtn" data-rm-custom aria-label="Remove field">×</button></div>`;
+}
+
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const values = {};
+    document.querySelectorAll("#detailsView [data-key]").forEach((i) => (values[i.dataset.key] = i.value));
+    const custom = [...document.querySelectorAll("#customRows .custom-row")].map((r) => ({
+      label: r.querySelector(".cu-label").value, value: r.querySelector(".cu-value").value }));
+    try { profile = await api("/api/profile", { method: "PUT", body: { values, custom } }); toast("Saved"); }
+    catch (err) { toast(err.message, true); }
+  }, 700);
+}
+
+// ---------- split view ----------
+let jobWindow = null;
+
+async function openSplit(url, title, company) {
+  $("#splitTitle").textContent = title || "Job posting";
+  $("#splitCompany").textContent = company || "";
+  $("#splitNewTab").href = url;
+  const pane = $("#splitPane");
+  pane.innerHTML = `<div class="blocked"><div><span class="spin"></span>Opening the posting…</div></div>`;
+  $("#split").hidden = false;
+  document.body.style.overflow = "hidden";
+  renderKit();
+  let check = { embeddable: false, url };
+  try { check = await api(`/api/embed-check?url=${encodeURIComponent(url)}`); } catch (e) {}
+  if (check.embeddable) {
+    pane.innerHTML = `<iframe src="${esc(check.url)}" title="Job posting" referrerpolicy="no-referrer"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe>`;
+  } else {
+    openBeside(url);
+    pane.innerHTML = `<div class="blocked"><div><h2>Opened in a window beside this one</h2>
+      <p class="hint">This site doesn't allow being shown inside other apps, so it opened in its own window on the right half of your screen.
+      Your details stay here on the left to copy from.</p>
+      <p class="hint">Tip: if the window landed somewhere else, press Windows key + Left arrow on this window and Windows key + Right arrow on the job's.</p>
+      <div class="actions" style="justify-content:center"><button class="btn" id="reopen">Open it again</button></div></div></div>`;
+    $("#reopen").onclick = () => openBeside(url);
+  }
+}
+
+function openBeside(url) {
+  const w = Math.round(screen.availWidth / 2), h = screen.availHeight;
+  const left = (screen.availLeft || 0) + w, top = screen.availTop || 0;
+  jobWindow = window.open(url, "jobhunt-posting", `popup=yes,width=${w},height=${h},left=${left},top=${top}`);
+  if (!jobWindow) toast("Your browser blocked the window. Allow pop-ups for this page, or use Open in a new tab.", true);
+}
+
+async function renderKit() {
+  try { await getProfile(); } catch (e) { return; }
+  const filled = profile.fields.filter((f) => f.value);
+  const custom = profile.custom.filter((c) => c.value);
+  if (!filled.length && !custom.length) {
+    $("#kitList").innerHTML = `<div class="hint">Your details are empty. Click Edit my details to add them once; they'll be here every time.</div>`;
+    return;
+  }
+  const groups = {};
+  filled.forEach((f) => (groups[f.group] = groups[f.group] || []).push(f));
+  if (custom.length) groups["Your own fields"] = custom.map((c) => ({ label: c.label, value: c.value }));
+  $("#kitList").innerHTML = Object.entries(groups).map(([g, fs]) => `<h4>${esc(g)}</h4>${fs.map((f) =>
+    `<button class="copyrow" data-v="${esc(f.value)}"><span class="k">${esc(f.label)}</span><span class="v">${esc(f.value)}</span><span class="c">Copy</span></button>`).join("")}`).join("");
+}
+
+$("#kitList").addEventListener("click", (e) => {
+  const r = e.target.closest(".copyrow"); if (r) copyText(r.dataset.v, r);
+});
+function closeSplit() { $("#split").hidden = true; $("#splitPane").innerHTML = ""; document.body.style.overflow = ""; }
+$("#splitClose").onclick = closeSplit;
+$("#splitEdit").onclick = () => { closeSplit(); closeDrawer(); showView("details"); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#split").hidden) closeSplit(); });
+
+// Job links open in the split view; Ctrl/Cmd-click or middle-click still opens a normal tab.
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a.job-link");
+  if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault(); e.stopPropagation();
+  openSplit(a.href, a.dataset.title, a.dataset.company);
+}, true);
 
 // ---------- start ----------
 (async () => {

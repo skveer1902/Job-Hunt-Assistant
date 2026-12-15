@@ -73,6 +73,11 @@ class CompanyIn(BaseModel):
     name_or_link: str
 
 
+class ProfileIn(BaseModel):
+    values: dict[str, str] | None = None
+    custom: list[dict[str, str]] | None = None
+
+
 class AIIn(BaseModel):
     provider: str
 
@@ -90,9 +95,12 @@ class EmailSettingsIn(BaseModel):
     days: int | None = None
 
 
-def create_app(tools: JobHuntTools, has_api_key: bool,
+def create_app(tools: JobHuntTools, has_api_key: bool, profile_path: str = "data/profile.json",
                allowed_hosts: set[str] | None = None) -> FastAPI:
     app = FastAPI(title="Job Hunt Assistant", docs_url=None, redoc_url=None)
+    from .profile import Profile
+
+    profile = Profile(profile_path)
     hosts = allowed_hosts or LOCAL_HOSTS
 
     @app.middleware("http")
@@ -221,6 +229,22 @@ def create_app(tools: JobHuntTools, has_api_key: bool,
     @app.post("/api/email/jobs/{job_id}/dismiss")
     def dismiss_email_job(job_id: int) -> dict[str, Any]:
         return tools.dismiss_email_job(job_id)
+
+    # ---- my details (copy into application forms)
+    @app.get("/api/profile")
+    def get_profile() -> dict[str, Any]:
+        return profile.load()
+
+    @app.put("/api/profile")
+    def save_profile(body: ProfileIn) -> dict[str, Any]:
+        return profile.save(body.values, body.custom)
+
+    # ---- split view: can this job page be shown inside the app?
+    @app.get("/api/embed-check")
+    def embed(url: str) -> dict[str, Any]:
+        from .fetcher import embed_check
+
+        return embed_check(url)
 
     # ---- which AI writes cover letters
     @app.get("/api/ai")

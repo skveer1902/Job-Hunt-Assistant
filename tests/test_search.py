@@ -167,3 +167,19 @@ def test_tools_flow(tools):
     assert saved["match"]["missing"] == res["jobs"][0]["missing"] and saved["description"]
     again = tools.search_jobs("python", sources=["companies"])
     assert again["total"] == 0          # saved jobs drop out of new searches
+
+
+@pytest.mark.parametrize("job_loc,remote,where,ok", [
+    ("Amsterdam, Netherlands", False, "Netherlands", True),
+    ("Europe", True, "Netherlands", True),
+    ("EMEA", True, "netherlands", True),
+    ("Worldwide", True, "Netherlands", True),
+    ("USA", True, "Netherlands", False),
+    ("Europe", False, "Netherlands", False),           # on-site in another European city: no
+    ("Remote, Americas", True, "US", True),
+    ("Austin, TX", False, "Boston", False),
+])
+def test_region_aware_location(job_loc, remote, where, ok):
+    from job_hunt_assistant.search import JobResult
+    job = JobResult(source="x", company="c", title="t", url="u", location=job_loc, remote=remote)
+    assert matches_location(job, where, False) is ok

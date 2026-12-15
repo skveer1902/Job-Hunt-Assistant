@@ -360,6 +360,8 @@ class JobSearch:
             ranked.append(job)
 
         ranked.sort(key=lambda j: (j.score or 0, title_hits(j, query), j.posted_at or ""), reverse=True)
+        log.info("Search %r in %r: %d jobs from sources, %d after filters, problems: %s",
+                 query, location, len(found), len(ranked), problems or "none")
         search_id = uuid.uuid4().hex[:12]
         with self._lock:
             now = time.time()
@@ -411,6 +413,31 @@ def matches_query(job: JobResult, query: str) -> bool:
     return all(t in hay for t in terms)
 
 
+# Remote jobs often name a region instead of a country: a job open to "Europe" or
+# "Worldwide" counts for someone searching "Netherlands".
+EVERYWHERE = ("worldwide", "anywhere", "global", "international")
+REGIONS = {
+    "europe": ("europe", "eu", "emea", "european union", "eea"),
+    "north america": ("north america", "americas", "na"),
+    "latin america": ("latam", "latin america", "south america", "americas"),
+    "asia": ("asia", "apac", "asia pacific"),
+}
+COUNTRY_REGIONS = {
+    **{c: ("europe",) for c in (
+        "netherlands", "holland", "amsterdam", "rotterdam", "utrecht", "eindhoven", "the hague", "germany",
+        "france", "spain", "portugal", "italy", "ireland", "belgium", "poland", "sweden", "denmark", "norway",
+        "finland", "austria", "switzerland", "czech", "romania", "greece", "united kingdom", "uk", "london",
+        "berlin", "paris", "dublin", "lisbon", "madrid", "barcelona", "warsaw")},
+    **{c: ("north america",) for c in ("usa", "us", "united states", "canada", "toronto", "new york")},
+    **{c: ("asia",) for c in ("india", "singapore", "japan", "hyderabad", "bangalore", "bengaluru")},
+    **{c: ("latin america",) for c in ("mexico", "brazil", "argentina", "colombia", "chile")},
+}
+
+
+def _has_word(text: str, word: str) -> bool:
+    return re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", text) is not None
+
+
 def matches_location(job: JobResult, location: str, remote_only: bool) -> bool:
     if remote_only and not job.remote:
         return False
@@ -420,4 +447,15 @@ def matches_location(job: JobResult, location: str, remote_only: bool) -> bool:
     if location == "remote":
         return job.remote
     loc = job.location.lower()
-    return any(part.strip() and part.strip() in loc for part in location.split(","))
+    for part in (p.strip() for p in location.split(",")):
+        if not part:
+            continue
+        if part in loc:
+            return True
+        if job.remote:
+            if any(_has_word(loc, w) for w in EVERYWHERE):
+                return True
+            for region in COUNTRY_REGIONS.get(part, ()):
+                if any(_has_word(loc, alias) for alias in REGIONS[region]):
+                    return True
+    return False

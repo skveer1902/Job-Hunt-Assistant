@@ -174,3 +174,31 @@ def fetch_posting(url: str, client: httpx.Client | None = None) -> JobPosting:
     finally:
         if owns_client:
             client.close()
+
+
+def can_embed(headers) -> bool:
+    """Whether a page allows being shown inside another site's frame (our split view)."""
+    if (headers.get("x-frame-options") or "").strip():
+        return False  # DENY or SAMEORIGIN; both block us
+    csp = (headers.get("content-security-policy") or "").lower()
+    for directive in csp.split(";"):
+        parts = directive.split()
+        if parts and parts[0] == "frame-ancestors":
+            return "*" in parts[1:]
+    return True
+
+
+def embed_check(url: str, client: httpx.Client | None = None) -> dict:
+    """Ask the job page (headers only) whether it can be shown in the split view."""
+    url = validate_url(url)
+    owns = client is None
+    client = client or httpx.Client(timeout=8.0, follow_redirects=True, headers={"User-Agent": USER_AGENT})
+    try:
+        with client.stream("GET", url) as resp:
+            final = validate_url(str(resp.url))
+            return {"url": final, "embeddable": resp.status_code < 400 and can_embed(resp.headers)}
+    except (httpx.HTTPError, InvalidInputError):
+        return {"url": url, "embeddable": False}
+    finally:
+        if owns:
+            client.close()
