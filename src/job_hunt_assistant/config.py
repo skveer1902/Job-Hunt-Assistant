@@ -14,7 +14,19 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+PLACEHOLDERS = {"", "your-key-here", "your-api-key"}
+
+
+def _secret(*names: str) -> str | None:
+    """First real value among these environment variables (placeholders don't count)."""
+    for name in names:
+        value = (os.getenv(name) or "").strip()
+        if value not in PLACEHOLDERS:
+            return value
+    return None
+
 DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 
 @dataclass(frozen=True)
@@ -30,13 +42,16 @@ class Settings:
     adzuna_country: str = "us"
     gmail_credentials: Path = Path("data/gmail_credentials.json")
     gmail_token: Path = Path("data/gmail_token.json")
+    gemini_api_key: str | None = None
+    gemini_model: str = DEFAULT_GEMINI_MODEL
+    ai_provider: str | None = None
 
     @classmethod
     def from_env(cls, env_file: str | os.PathLike | None = ".env") -> "Settings":
         if env_file and Path(env_file).exists():
             load_dotenv(env_file, override=False)
         return cls(
-            api_key=os.getenv("ANTHROPIC_API_KEY") or None,
+            api_key=_secret("ANTHROPIC_API_KEY"),
             model=os.getenv("JOBHUNT_MODEL", DEFAULT_MODEL),
             db_path=Path(os.getenv("JOBHUNT_DB_PATH", "data/jobhunt.db")),
             cv_path=Path(os.getenv("JOBHUNT_CV_PATH", "data/cv.md")),
@@ -47,6 +62,9 @@ class Settings:
             adzuna_country=os.getenv("ADZUNA_COUNTRY", "us").lower(),
             gmail_credentials=Path(os.getenv("JOBHUNT_GMAIL_CREDENTIALS", "data/gmail_credentials.json")),
             gmail_token=Path(os.getenv("JOBHUNT_GMAIL_TOKEN", "data/gmail_token.json")),
+            gemini_api_key=_secret("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+            gemini_model=os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
+            ai_provider=(os.getenv("JOBHUNT_AI_PROVIDER") or "").lower() or None,
         )
 
 

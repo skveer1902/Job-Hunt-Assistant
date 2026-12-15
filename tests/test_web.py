@@ -143,3 +143,20 @@ def test_stats_endpoint(client, tools):
     st = client.get("/api/stats", params={"tz_offset": -300}).json()
     assert st["applied_today"] == 1 and len(st["series"]["applied"]) == 30
     assert client.put("/api/tracking/settings", json={"goal": 12}).json()["goal"] == 12
+
+
+def test_ai_endpoints(client, tools):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from job_hunt_assistant.config import Settings
+    from job_hunt_assistant.providers import AIChoice
+
+    base = Settings(api_key=None, model="c", db_path=Path("x"), cv_path=Path("x"), letters_dir=Path("x"), log_level="INFO")
+    tools.ai = AIChoice(tools.store, replace(base, gemini_api_key="g"))
+    assert client.get("/api/ai").json()["current"] == "gemini"
+    st = client.get("/api/status").json()
+    assert st["ai"]["current"] == "gemini" and st["has_api_key"] is True
+    assert client.put("/api/ai", json={"provider": "claude"}).json()["current"] == "claude"
+    assert client.get("/api/status").json()["has_api_key"] is False      # Claude has no key here
+    assert client.put("/api/ai", json={"provider": "gpt"}).status_code == 400

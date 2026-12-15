@@ -15,6 +15,7 @@ from .errors import ConfigError, InvalidInputError
 from .fetcher import JobPosting, fetch_posting
 from .matcher import score_match
 from .search import JobSearch
+from .providers import AIChoice
 from .alerts import parse_email, rate
 from .gmail import GmailReader
 from .matcher import find_skills
@@ -33,6 +34,7 @@ class JobHuntTools:
         fetcher: Callable[[str], JobPosting] = fetch_posting,
         search: JobSearch | None = None,
         gmail: GmailReader | None = None,
+        ai: AIChoice | None = None,
     ):
         self.store = store
         self.cv_path = Path(cv_path)
@@ -40,12 +42,15 @@ class JobHuntTools:
         self.writer = writer
         self.fetcher = fetcher
         self.search = search or JobSearch()
+        self.ai = ai
         self.gmail = gmail or GmailReader(Path("data/gmail_credentials.json"), Path("data/gmail_token.json"))
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "JobHuntTools":
+        store = ApplicationStore(settings.db_path)
         return cls(
-            store=ApplicationStore(settings.db_path),
+            store=store,
+            ai=AIChoice(store, settings),
             cv_path=settings.cv_path,
             letters_dir=settings.letters_dir,
             writer=CoverLetterWriter(model=settings.model, api_key=settings.api_key),
@@ -109,7 +114,8 @@ class JobHuntTools:
     def draft_cover_letter(self, company: str, title: str, job_description: str,
                            application_id: int | None = None,
                            tone: str = "professional and warm") -> dict[str, Any]:
-        body = self.writer.draft(self._cv(), company, title, job_description, tone)
+        llm = self.ai.model() if self.ai else None
+        body = self.writer.draft(self._cv(), company, title, job_description, tone, llm=llm)
         draft = self.store.add_letter_draft(company, title, body, application_id)
         log.info("Created cover letter draft %s", draft["id"])
         return {

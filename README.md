@@ -57,6 +57,8 @@ src/job_hunt_assistant/
 ├── db.py            SQLite store: applications, status history, letters
 ├── web.py           FastAPI JSON API for the web interface (local-only)
 ├── static/index.html  The web interface: plain HTML, CSS and JavaScript, no build step
+├── providers.py     Gemini or Claude for cover letters, chosen in the app
+├── agent_gemini.py  Terminal chat with Gemini function calling
 ├── agent.py         Claude Agent SDK client with a human-approval gate
 ├── cli.py           `jobhunt` command
 ├── config.py        Settings from environment / .env, logging to stderr
@@ -85,7 +87,9 @@ src/job_hunt_assistant/
 
 ## Setup
 
-Requires Python 3.10+ and an [Anthropic API key](https://console.anthropic.com/).
+Requires Python 3.10+ and one AI key: [Gemini](https://aistudio.google.com/apikey) (free tier) or
+[Claude](https://console.anthropic.com/settings/keys) (pay as you go). Only cover letters and the
+chat use AI; scoring, job search, email and tracking work without any key.
 
 **Quickest on Windows:** double-click `setup.bat`. It checks Python, installs everything, asks for your
 API key (hidden input, saved only to `.env`), opens your CV in Notepad and opens the app in your browser.
@@ -223,6 +227,24 @@ alerts) are ignored.
 
 ![Tracker](docs/ui-tracker.png)
 
+## Choosing the AI: Gemini or Claude
+
+The **AI** dropdown at the top of the app chooses which model writes cover letters (and which one
+`chat.bat` talks to). Your choice is saved.
+
+| | Gemini | Claude |
+|---|---|---|
+| Cost | Free tier with daily limits | Pay as you go |
+| Key | `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey) | `ANTHROPIC_API_KEY` from the [Claude Console](https://console.anthropic.com/settings/keys) |
+| Default model | `gemini-3.5-flash-lite` (`GEMINI_MODEL`) | `claude-sonnet-5-5` (`JOBHUNT_MODEL`) |
+| Terminal chat | Gemini function calling | Claude Agent SDK |
+
+Put the key in `.env` (setup does this for you) and restart the app. When Gemini's free limit is
+used up for the day, the app says so instead of failing; switch to Claude or wait until it resets.
+On Google's free tier, what you send may be used to improve Google's products, so your CV and job
+descriptions are shared with Google when you use it. See Google's
+[rate limits](https://ai.google.dev/gemini-api/docs/rate-limits) for the current daily numbers.
+
 ## Connect Gmail
 
 The app uses Google's official Gmail API with **read-only** access. You sign in on Google's own
@@ -249,7 +271,10 @@ One-time setup (about 5 minutes):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | none | Needed for cover letters and the terminal agent |
+| `GEMINI_API_KEY` | none | Gemini key (free tier) for cover letters and chat |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model to use |
+| `ANTHROPIC_API_KEY` | none | Claude key for cover letters and chat |
+| `JOBHUNT_AI_PROVIDER` | `gemini` if its key is set | Starting choice; the dropdown in the app overrides it |
 | `JOBHUNT_MODEL` | `claude-sonnet-5-5` | Claude model to use |
 | `JOBHUNT_DB_PATH` | `data/jobhunt.db` | SQLite database |
 | `JOBHUNT_CV_PATH` | `data/cv.md` | Your CV, as plain text or Markdown |
@@ -266,7 +291,7 @@ One-time setup (about 5 minutes):
 pytest --cov=job_hunt_assistant
 ```
 
-136 tests cover the database, application emails modelled on real ones (confirmations,
+144 tests cover the Gemini/Claude choice, the database, application emails modelled on real ones (confirmations,
 rejections hidden behind friendly subjects, interview invites, offers), job search (each source's format, ranking, paging, filters),
 reading job alert emails (each sender's real layout, fit scores, merging repeats),, URL safety rules, HTML parsing, scoring, the approval flow,
 the CLI, the web API (including the local-only check), the agent's permission rules, and an end-to-end test that starts the real MCP server

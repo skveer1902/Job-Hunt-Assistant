@@ -36,6 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     c = sub.add_parser("chat", help="chat with the agent in your terminal")
     c.add_argument("prompt", nargs="?", help="optional first message, e.g. a job URL")
+    c.add_argument("--ai", choices=["gemini", "claude"], help="override the AI chosen in the app")
 
     ls = sub.add_parser("list", help="list tracked applications")
     ls.add_argument("--status", choices=STATUSES)
@@ -64,13 +65,24 @@ def main(argv: list[str] | None = None) -> int:
 
         serve()
         return 0
+    tools = JobHuntTools.from_settings(settings)
     if args.command == "chat":
-        from .agent import chat
+        provider = args.ai or tools.ai.current()
+        print(f"Chatting with {provider.title()}. Type 'exit' to quit.")
+        if provider == "gemini":
+            from .agent_gemini import chat as gemini_chat
 
-        asyncio.run(chat(settings, args.prompt))
+            try:
+                gemini_chat(tools, args.prompt)
+            except JobHuntError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
+        else:
+            from .agent import chat
+
+            asyncio.run(chat(settings, args.prompt))
         return 0
 
-    tools = JobHuntTools.from_settings(settings)
     if args.command == "ui":
         from .web import run
 

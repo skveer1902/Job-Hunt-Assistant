@@ -47,6 +47,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border-radius: var(--radius-ctl); padding: 8px 12px; }
 .search::placeholder { color: var(--faint); }
 .spacer { flex: 1; }
+.ai-pick { display: flex; align-items: center; gap: 8px; color: var(--muted); margin: 0; font-size: 13px; }
+.ai-pick select { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-ctl);
+  padding: 7px 10px; color: var(--text); }
 .btn { border: 1px solid var(--line); background: var(--card); border-radius: var(--radius-ctl);
   padding: 8px 14px; cursor: pointer; font-weight: 500; }
 .btn:hover { background: var(--card-hi); }
@@ -297,6 +300,8 @@ details.table td, details.table th { padding: 3px 12px 3px 0; text-align: left; 
   </nav>
   <input id="search" class="search" type="search" placeholder="Filter my board by company, role or skill" aria-label="Filter my board">
   <div class="spacer"></div>
+  <label class="ai-pick" title="Which AI writes cover letters and answers in chat">AI
+    <select id="aiSel" aria-label="AI used for cover letters"></select></label>
   <button class="btn primary" id="addBtn">Add a job</button>
 </header>
 
@@ -572,7 +577,7 @@ async function openDrawer(id) {
     <div class="section"><h3>Cover letter</h3>
       ${a.letters.map(letterBlock).join("")}
       ${!pending ? `<button class="btn" id="draftBtn" ${canWrite ? "" : "disabled"}>Write a cover letter</button>
-        ${!state.status.has_api_key ? `<div class="hint" style="margin-top:6px">Add your Anthropic API key to the .env file to write cover letters.</div>`
+        ${!state.status.has_api_key ? `<div class="hint" style="margin-top:6px">${esc(keyHint())}</div>`
           : !canWrite ? `<div class="hint" style="margin-top:6px">This job has no saved description to write from.</div>` : ""}` : ""}
     </div>
 
@@ -1137,10 +1142,36 @@ window.addEventListener("resize", () => {
   resizeTimer = setTimeout(() => { if (lastStats && !$("#trackerView").hidden) drawDays(lastStats); }, 150);
 });
 
+// ---------- AI choice ----------
+function keyHint() {
+  const ai = state.status.ai;
+  if (!ai) return "Add an AI API key to the .env file to write cover letters.";
+  const p = ai.providers.find((x) => x.id === ai.current);
+  return `Add ${p.key_env} to the .env file to write cover letters with ${p.label} (get a key at ${p.key_url}), then restart the app. Or pick another AI at the top.`;
+}
+
+function renderAI() {
+  const ai = state.status.ai, sel = $("#aiSel");
+  if (!ai) { sel.closest("label").hidden = true; return; }
+  sel.innerHTML = ai.providers.map((p) => `<option value="${p.id}" ${p.id === ai.current ? "selected" : ""}>${esc(p.label)}${p.id === "gemini" ? " (free)" : ""}${p.has_key ? "" : " · no key yet"}</option>`).join("");
+}
+
+$("#aiSel").onchange = async (e) => {
+  try {
+    const ai = await api("/api/ai", { method: "PUT", body: { provider: e.target.value } });
+    state.status = await api("/api/status");
+    renderAI();
+    const p = ai.providers.find((x) => x.id === ai.current);
+    toast(p.has_key ? `Cover letters now use ${p.label}` : `${p.label} selected, but its key isn't set yet`, !p.has_key);
+    if (state.openId) openDrawer(state.openId);
+  } catch (err) { toast(err.message, true); renderAI(); }
+};
+
 // ---------- start ----------
 (async () => {
   try {
     state.status = await api("/api/status");
+    renderAI();
     const b = [];
     if (!state.status.has_cv) b.push("Save your CV as data/cv.md in the project folder to get match scores.");
     $("#banners").innerHTML = b.map((t) => `<div class="banner">${esc(t)}</div>`).join("");

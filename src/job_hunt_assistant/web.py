@@ -73,6 +73,10 @@ class CompanyIn(BaseModel):
     name_or_link: str
 
 
+class AIIn(BaseModel):
+    provider: str
+
+
 class TrackingSettingsIn(BaseModel):
     goal: int | None = None
     follow_up_days: int | None = None
@@ -116,7 +120,10 @@ def create_app(tools: JobHuntTools, has_api_key: bool,
             has_cv = True
         except ConfigError:
             has_cv = False
-        return {"has_api_key": has_api_key, "has_cv": has_cv, "statuses": list(STATUSES),
+        ai = tools.ai.status() if tools.ai else None
+        key_for_current = (next(p["has_key"] for p in ai["providers"] if p["id"] == ai["current"])
+                           if ai else has_api_key)
+        return {"has_api_key": key_for_current, "ai": ai, "has_cv": has_cv, "statuses": list(STATUSES),
                 "has_adzuna": tools.search.has_adzuna}
 
     @app.get("/api/applications")
@@ -214,6 +221,19 @@ def create_app(tools: JobHuntTools, has_api_key: bool,
     @app.post("/api/email/jobs/{job_id}/dismiss")
     def dismiss_email_job(job_id: int) -> dict[str, Any]:
         return tools.dismiss_email_job(job_id)
+
+    # ---- which AI writes cover letters
+    @app.get("/api/ai")
+    def ai_status() -> dict[str, Any]:
+        if not tools.ai:
+            raise JobHuntError("AI choice isn't available in this setup.")
+        return tools.ai.status()
+
+    @app.put("/api/ai")
+    def ai_select(body: AIIn) -> dict[str, Any]:
+        if not tools.ai:
+            raise JobHuntError("AI choice isn't available in this setup.")
+        return tools.ai.select(body.provider)
 
     # ---- tracker
     @app.get("/api/stats")

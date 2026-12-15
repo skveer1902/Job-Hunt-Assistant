@@ -53,7 +53,9 @@ class CoverLetterWriter:
         return self._client
 
     def draft(self, cv_text: str, company: str, title: str, job_description: str,
-              tone: str = "professional and warm") -> str:
+              tone: str = "professional and warm", llm: Any = None) -> str:
+        """Write a draft. `llm` is the chosen provider's model (Gemini or Claude);
+        without it the Claude client given to this writer is used."""
         for name, value in (("cv_text", cv_text), ("company", company), ("title", title),
                             ("job_description", job_description)):
             if not value or not value.strip():
@@ -64,6 +66,11 @@ class CoverLetterWriter:
             f"<job_description>\n{job_description[:MAX_JOB_CHARS]}\n</job_description>\n\n"
             f"<cv>\n{cv_text}\n</cv>\n\nWrite the cover letter."
         )
+        if llm is not None:
+            text = llm.complete(SYSTEM_PROMPT, user, self.max_tokens)
+            if not text:
+                raise JobHuntError("The AI returned an empty draft. Try again.")
+            return text
         try:
             response = self.client.messages.create(
                 model=self.model,

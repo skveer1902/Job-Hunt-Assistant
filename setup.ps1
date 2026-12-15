@@ -38,17 +38,41 @@ Step "Installing packages (the first time takes a minute or two)"
 & $venvPy -m pip install --quiet -e ".[dev]"
 if ($LASTEXITCODE -ne 0) { Fail "Package installation failed. Check your internet connection and run setup.bat again." }
 
-# 3. API key -> .env (typed here, hidden, never shown or sent anywhere else)
+# 3. AI key -> .env (typed here, hidden, never shown or sent anywhere else)
 if (-not (Test-Path ".env")) {
-    Step "Anthropic API key"
-    Write-Host "Get one at https://console.anthropic.com/ (API keys)."
-    $secure = Read-Host "Paste your API key and press Enter (input is hidden; just press Enter to skip)" -AsSecureString
+    Step "Choose the AI that writes your cover letters"
+    Write-Host "  1) Gemini - free tier with daily limits (key: https://aistudio.google.com/apikey)"
+    Write-Host "  2) Claude - pay as you go (key: https://console.anthropic.com/settings/keys)"
+    Write-Host "Everything else in the app (scores, job search, email, tracking) works without any key."
+    $choice = Read-Host "Type 1 or 2 and press Enter (Enter = 1)"
+    $provider = if ($choice.Trim() -eq "2") { "claude" } else { "gemini" }
+    $secure = Read-Host "Paste your $provider API key and press Enter (input is hidden; just press Enter to skip)" -AsSecureString
     $key = [System.Net.NetworkCredential]::new("", $secure).Password.Trim()
     $content = Get-Content ".env.example" -Raw
-    if ($key) { $content = $content.Replace("your-key-here", $key) }
+    $content = $content.Replace("JOBHUNT_AI_PROVIDER=gemini", "JOBHUNT_AI_PROVIDER=$provider")
+    if ($provider -eq "claude") {
+        $content = $content.Replace("GEMINI_API_KEY=your-key-here", "GEMINI_API_KEY=")
+        if ($key) { $content = $content.Replace("ANTHROPIC_API_KEY=", "ANTHROPIC_API_KEY=$key") }
+    } elseif ($key) {
+        $content = $content.Replace("GEMINI_API_KEY=your-key-here", "GEMINI_API_KEY=$key")
+    }
     [System.IO.File]::WriteAllText((Join-Path $PSScriptRoot ".env"), $content, (New-Object System.Text.UTF8Encoding $false))
-    if ($key) { Write-Host "Saved to .env (this file is never uploaded to GitHub)." }
-    else { Write-Host "Skipped. Add it later by editing .env." -ForegroundColor Yellow }
+    if ($key) { Write-Host "Saved to .env (this file is never uploaded to GitHub). You can switch AI any time in the app." }
+    else { Write-Host "Skipped. Add a key later by editing .env." -ForegroundColor Yellow }
+}
+
+# 3b. Older setups: offer the free Gemini key if .env has none
+if ((Test-Path ".env") -and -not ((Get-Content ".env" -Raw) -match "(?m)^GEMINI_API_KEY=.+")) {
+    Step "Optional: free Gemini key"
+    Write-Host "Cover letters can use Gemini's free tier. Get a key at https://aistudio.google.com/apikey"
+    $secure = Read-Host "Paste your Gemini API key and press Enter (hidden; Enter to skip)" -AsSecureString
+    $key = [System.Net.NetworkCredential]::new("", $secure).Password.Trim()
+    if ($key) {
+        $content = (Get-Content ".env" -Raw) -replace "(?m)^GEMINI_API_KEY=.*\r?\n?", ""
+        $content = $content.TrimEnd() + "`r`nGEMINI_API_KEY=$key`r`nJOBHUNT_AI_PROVIDER=gemini`r`n"
+        [System.IO.File]::WriteAllText((Join-Path $PSScriptRoot ".env"), $content, (New-Object System.Text.UTF8Encoding $false))
+        Write-Host "Saved. Cover letters will use Gemini; you can switch in the app."
+    }
 }
 
 # 4. CV
@@ -69,6 +93,6 @@ Step "Opening Job Hunt Assistant in your browser"
 Write-Host "Keep this window open while you use it. Next time, just double-click start.bat."
 Write-Host "Prefer the terminal? Double-click chat.bat."
 if ((Get-Content ".env" -Raw) -match "your-key-here") {
-    Write-Host "Cover letters need your API key: add it to .env, then restart." -ForegroundColor Yellow
+    Write-Host "Cover letters need an AI key (Gemini is free): add it to .env, then restart." -ForegroundColor Yellow
 }
 & (Join-Path $PSScriptRoot ".venv\Scripts\jobhunt.exe") ui
