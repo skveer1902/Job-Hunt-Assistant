@@ -176,3 +176,62 @@ def test_follow_ups(tools):
     old = tools.save_application("Initech", "Engineer", status="applied", changed_at="2026-01-01T12:00:00+00:00")
     stats = tools.stats()
     assert [f["id"] for f in stats["follow_ups"]] == [old["id"]]
+
+
+# Real emails that were misread before (Dec 2026), names changed.
+@pytest.mark.parametrize("sender,subject,body,kind,company,role", [
+    ('"Medpace, Inc. @ icims" <medpace+autoreply@talent.icims.com>', "Thank you for applying at United Kingdom, London",
+     "Dear Alex,\n\nThank you very much for your recent application to the AI Engineer position at Medpace, Inc.. We have received "
+     "your resume and will contact you should there be interest in discussing employment opportunities.  If you are not selected "
+     "for current employment opportunities, we will keep your resume on file for future consideration.",
+     "applied", "Medpace", "AI Engineer"),
+    ("guidewire@myworkday.com", "Thank you for your application for AI Engineer- Applied AI at Guidewire Software",
+     "Hi Alex,\n\nThank you for your interest in Guidewire Software! We wanted to let you know we received your application for "
+     "AI Engineer- Applied AI , and we are delighted. Our team will review your application and will be in touch if your "
+     "qualifications match our needs for the role. If you are not selected for this position, keep an eye on our jobs page.",
+     "applied", "Guidewire Software", None),
+    ('"IBM Talent Acquisition" <talent@ibm.com>',
+     "You have successfully submitted your IBM job application - Confluent Entry Level Software Engineer 2027 - Bellevue",
+     "Dear Alex,\n\nThank you for applying to the role of Confluent Entry Level Software Engineer 2027 - Bellevue - 148101 at IBM.\n\n"
+     "What to expect next:\n\n• Depending on the role, you may be notified via email in the next 7 days to complete 1-2 assessments.\n\n"
+     "• Selected candidates will move forward to the interview stage.\n",
+     "applied", "IBM", None),
+    ('"Indeed Apply" <indeedapply@indeed.com>', "Indeed Application: Junior AI Engineer",
+     "Your application has been submitted. Good luck!\nIf you notice an error in your application, please Contact Indeed",
+     "applied", "Unknown employer (via Indeed)", "Junior AI Engineer"),
+])
+def test_previously_misread(sender, subject, body, kind, company, role):
+    event = classify(sender, subject, body)
+    assert (event.kind, event.company) == (kind, company), event
+    if role:
+        assert event.role == role, event
+
+
+def test_real_rejections_still_count():
+    # A rejection that also mentions a hypothetical must still be a rejection.
+    e = classify("jobs@acme.com", "Your application to Acme",
+                 "If you have questions, reply here. Unfortunately, we will not be moving forward with your application.")
+    assert e.kind == "rejected"
+
+
+def test_correcting_a_misread_rejection_fixes_the_stats(tools):
+    from .test_alerts import FakeGmail
+    gm = FakeGmail([])
+    gm.app_emails = [
+        _mail(1, "jobs@acme.com", "Thanks for applying to Acme", "Thank you for applying to the Engineer role at Acme.",
+              "2026-12-10T15:00:00+00:00"),
+        _mail(2, "jobs@acme.com", "Your application to Acme", "Unfortunately, we will not be moving forward.",
+              "2026-12-12T15:00:00+00:00"),
+    ]
+    tools.gmail = gm
+    tools.track_applications()
+    app = tools.store.list_applications()[0]
+    assert app["status"] == "rejected" and tools.stats()["funnel"]["responded"] == 1
+
+    fixed = tools.update_application_status(app["id"], "applied")      # the user corrects it
+    assert fixed["status"] == "applied"
+    assert [h["status"] for h in fixed["history"]] == ["applied"]       # the wrong rejection is gone
+    stats = tools.stats()
+    assert stats["funnel"]["responded"] == 0 and stats["rejected"] == 0
+    rejected = [u for u in stats["recent_updates"] if u["kind"] == "rejected"][0]
+    assert rejected["action"] == "corrected" and rejected["app_status"] == "applied"   # shown as corrected in the feed

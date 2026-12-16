@@ -29,7 +29,7 @@ REJECTED = re.compile(
 INTERVIEW = re.compile(
     r"\binvit(e|ing) you to (an? |the )?(interview|phone screen|call|conversation|video)\b|\binterview invitation\b|"
     r"\b(like|love|want) to (schedule|set up|arrange|invite)\b|\bplease (select|choose|book|pick) a time\b|"
-    r"\b(share|send|provide) (us )?your availability\b|\bmove (you )?forward to the (next|interview)\b|"
+    r"\b(share|send|provide) (us )?your availability\b|\bmove you forward to the (next|interview)\b|"
     r"\bnext (round|step) (of|in) (the|our) (interview|hiring|recruiting) process\b|"
     r"\b(online|technical|coding) assessment\b|\bhackerrank\b|\bcodesignal\b|\bcodility\b",
     re.I,
@@ -113,6 +113,7 @@ def company_from_sender(sender: str) -> str | None:
     """'Ramp Talent Team <no-reply@ashbyhq.com>' -> 'Ramp'; 'guidewire@myworkday.com' -> 'Guidewire'."""
     m = re.match(r'\s*"?([^"<]*?)"?\s*<([^>]+)>', sender or "")
     display, addr = (m.group(1), m.group(2)) if m else ("", sender or "")
+    display = re.sub(r"\s*@\s*\w+$", "", display)  # "Medpace, Inc. @ icims"
     display = SENDER_NOISE.sub(" ", display)
     display = re.sub(r"\s+", " ", display).strip(" -|")
     if display and display.lower() not in {"wellfound", "haystack", "greenhouse", "workday", "linkedin"}:
@@ -129,13 +130,31 @@ def company_from_sender(sender: str) -> str | None:
     return name.upper() if len(name) <= 3 else name.title()
 
 
+# A phrase inside a hypothetical describes what *might* happen, not what did:
+# "If you are not selected, we'll keep your resume", "Selected candidates will move
+# forward to the interview stage". Such matches are ignored.
+HYPOTHETICAL = re.compile(
+    r"\b(if|should|unless|in the event|in case|whether|once|selected candidates|qualified candidates|"
+    r"candidates who|applicants who|those who|may|might|could)\b", re.I)
+
+
+def _real_match(pattern: re.Pattern, text: str) -> re.Match | None:
+    for m in pattern.finditer(text):
+        start = max(text.rfind(".", 0, m.start()), text.rfind("\n", 0, m.start()),
+                    text.rfind("!", 0, m.start()), text.rfind("?", 0, m.start()), text.rfind("•", 0, m.start()))
+        clause = text[start + 1: m.start()]
+        if not HYPOTHETICAL.search(clause):
+            return m
+    return None
+
+
 def classify(sender: str, subject: str, body: str) -> ApplicationEvent | None:
     if IGNORE_SENDERS.search(sender or "") or DIGEST_SUBJECT.search(subject or ""):
         return None
     text = _clean(f"{subject}\n{body}")[:6000]
     kind, evidence = None, ""
     for name, pattern in (("offer", OFFER), ("rejected", REJECTED), ("interview", INTERVIEW), ("applied", APPLIED)):
-        m = pattern.search(text)
+        m = _real_match(pattern, text)
         if m:
             kind, evidence = name, m.group(0)
             break
@@ -148,6 +167,9 @@ def classify(sender: str, subject: str, body: str) -> ApplicationEvent | None:
 
 
 def extract_role(text: str) -> str | None:
+    m = re.search(r"^Indeed Application: (?P<role>[^\n]{3,90})$", text, re.M)
+    if m:
+        return _tidy(m.group("role"))
     # Wellfound: the role is the first bullet.
     m = re.search(r"submitted!.*?\n\s*\*\s*(?P<role>[^\n<]{3,90})", text, re.S)
     if m:
@@ -168,18 +190,40 @@ def extract_company(text: str, subject: str, sender: str) -> str | None:
                     r"^(?P<co>[A-Z][\w&.,'’ -]{1,60}?) confirmed your application",
                     r"^Your (?P<co>[A-Z][\w&-]{1,40}) Application",
                     r"^(?P<co>[A-Z][\w&.'’ -]{1,40}?) Application (?:Update|Received)",
-                    r"(?:Received|Update) - (?P<co>[A-Z][\w&.'’ -]{1,40}?):",
-                    r" at (?P<co>[A-Z][\w&.,'’ -]{1,60}?)$"):
+                    r"(?:Received|Update) - (?P<co>[A-Z][\w&.'’ -]{1,40}?):"):
         m = re.search(pattern, (subject or "").strip())
-        if m and norm_company(m.group("co")) not in GENERIC_COMPANY:
+        if m and _plausible_company(m.group("co")):
             return _tidy(m.group("co"))
     for pattern in COMPANY_PATTERNS:
         m = re.search(pattern, text, re.M)
-        if m and norm_company(m.group("co")) not in GENERIC_COMPANY:
+        if m and _plausible_company(m.group("co")):
             co = _tidy(m.group("co"))
             if co and len(co.split()) <= 6:
                 return co
+    m = re.search(r" at (?P<co>[A-Z][\w&.,'’ -]{1,60}?)$", (subject or "").strip())
+    if m and _plausible_company(m.group("co")):
+        return _tidy(m.group("co"))
+    if re.search(r"@indeed\.com", sender or "", re.I):
+        return "Unknown employer (via Indeed)"
     return company_from_sender(sender)
+
+
+LOCATION_WORDS = {
+    "united kingdom", "united states", "usa", "us", "uk", "london", "new york", "remote", "india", "canada",
+    "netherlands", "amsterdam", "germany", "berlin", "ireland", "dublin", "france", "paris", "singapore",
+    "hyderabad", "bangalore", "bengaluru", "toronto", "san francisco", "seattle", "austin", "boston",
+    "chicago", "charlotte", "europe", "emea", "hybrid", "onsite", "on-site"}
+
+
+def _plausible_company(name: str | None) -> bool:
+    """Reject generic words and places ('United Kingdom, London', 'Austin, TX')."""
+    norm = norm_company(name)
+    if not norm or norm in GENERIC_COMPANY:
+        return False
+    parts = [p.strip().lower() for p in re.split(r"[,/|-]", name or "") if p.strip()]
+    if parts and all(p in LOCATION_WORDS or re.fullmatch(r"[a-z]{2}", p) for p in parts):
+        return False
+    return True
 
 
 # Gmail search for application emails (alerts are excluded; classify() decides the rest).

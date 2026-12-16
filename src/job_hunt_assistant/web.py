@@ -95,12 +95,24 @@ class EmailSettingsIn(BaseModel):
     days: int | None = None
 
 
+def _code_fingerprint() -> float:
+    """Newest modification time of the app's own code files."""
+    from pathlib import Path
+
+    root = Path(__file__).parent
+    try:
+        return max(p.stat().st_mtime for p in root.rglob("*") if p.suffix in (".py", ".html"))
+    except (ValueError, OSError):
+        return 0.0
+
+
 def create_app(tools: JobHuntTools, has_api_key: bool, profile_path: str = "data/profile.json",
                allowed_hosts: set[str] | None = None) -> FastAPI:
     app = FastAPI(title="Job Hunt Assistant", docs_url=None, redoc_url=None)
     from .profile import Profile
 
     profile = Profile(profile_path)
+    started_with = _code_fingerprint()
     hosts = allowed_hosts or LOCAL_HOSTS
 
     @app.middleware("http")
@@ -132,6 +144,9 @@ def create_app(tools: JobHuntTools, has_api_key: bool, profile_path: str = "data
         key_for_current = (next(p["has_key"] for p in ai["providers"] if p["id"] == ai["current"])
                            if ai else has_api_key)
         return {"has_api_key": key_for_current, "ai": ai, "has_cv": has_cv, "statuses": list(STATUSES),
+                # True when the app's code was updated after this server started: the page
+                # then asks you to restart, since new pages may need new server features.
+                "restart_needed": _code_fingerprint() != started_with,
                 "has_adzuna": tools.search.has_adzuna}
 
     @app.get("/api/applications")

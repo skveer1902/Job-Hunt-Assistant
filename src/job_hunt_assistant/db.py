@@ -241,6 +241,25 @@ class ApplicationStore:
         result["created"] = created
         return result
 
+    def undo_status(self, application_id: int, wrong_status: str, event_kind: str | None) -> list[str]:
+        """Remove a status that was wrong (e.g. an email misread as a rejection) from the
+        history, so stats don't count it, and mark the emails behind it as corrected.
+        Returns the statuses left in the history."""
+        with self._connect() as conn:
+            conn.execute("DELETE FROM status_history WHERE application_id = ? AND status = ?",
+                         (application_id, wrong_status))
+            if event_kind:
+                conn.execute("UPDATE app_events SET action = 'corrected' WHERE application_id = ? AND kind = ?",
+                             (application_id, event_kind))
+            return [r["status"] for r in conn.execute(
+                "SELECT status FROM status_history WHERE application_id = ? ORDER BY changed_at, id",
+                (application_id,))]
+
+    def set_status_only(self, application_id: int, status: str) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE applications SET status = ?, updated_at = ? WHERE id = ?",
+                         (_check_status(status), _now(), application_id))
+
     def update_status(self, application_id: int, status: str, notes: str | None = None,
                       changed_at: str | None = None) -> dict[str, Any]:
         status = _check_status(status)

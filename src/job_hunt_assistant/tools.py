@@ -105,6 +105,22 @@ class JobHuntTools:
 
     def update_application_status(self, application_id: int, status: str,
                                   notes: str | None = None) -> dict[str, Any]:
+        """Change a status. Moving a card *back* (rejected -> applied, interviewing -> applied)
+        is a correction: the wrong status is taken out of the history, so it no longer
+        counts in the Tracker's numbers."""
+        current = self.store.get_application(application_id)["status"]
+        order = {"saved": 0, "applied": 1, "interviewing": 2, "offer": 3}
+        backward = (current == "rejected" and status not in ("rejected", "withdrawn")) or (
+            current in order and status in order and order[status] < order[current])
+        if backward:
+            kind = {"rejected": "rejected", "interviewing": "interview", "offer": "offer"}.get(current)
+            remaining = self.store.undo_status(application_id, current, kind)
+            if remaining and remaining[-1] == status:
+                self.store.set_status_only(application_id, status)
+                if notes is not None:
+                    self.store.update_notes(application_id, notes)
+                log.info("Application %s corrected from '%s' back to '%s'", application_id, current, status)
+                return self.store.get_application(application_id)
         return self.store.update_status(application_id, status, notes)
 
     def list_applications(self, status: str | None = None) -> dict[str, Any]:

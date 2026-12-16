@@ -602,6 +602,7 @@ async function setStatus(id, status) {
     await api(`/api/applications/${id}`, { method: "PATCH", body: { status } });
     toast(`Moved to ${LABEL[status]}`);
     await load();
+    if (!$("#trackerView").hidden) openTracker();
     if (state.openId === id) openDrawer(id);
   } catch (err) { toast(err.message, true); }
 }
@@ -1154,8 +1155,10 @@ function moreBtn(n) {
 
 function update(u, extra = false) {
   const [label, cls] = KIND[u.kind] || [u.kind, "s-saved"];
-  const verb = { created: "Added to your board", updated: "Card moved", no_change: "Already up to date" }[u.action] || "";
-  return `<li class="${extra ? "extra" : ""}"><span class="kind" style="color:var(--${cls});border-color:color-mix(in srgb, var(--${cls}) 45%, transparent)">${esc(label)}</span>
+  const verb = { created: "Added to your board", updated: "Card moved", no_change: "Already up to date",
+    corrected: `You corrected this${u.app_status ? " to " + (LABEL[u.app_status] || u.app_status) : ""}` }[u.action] || "";
+  const struck = u.action === "corrected" ? "text-decoration:line-through;opacity:.6;" : "";
+  return `<li class="${extra ? "extra" : ""}"><span class="kind" style="${struck}color:var(--${cls});border-color:color-mix(in srgb, var(--${cls}) 45%, transparent)">${esc(label)}</span>
     <button class="link what" ${u.application_id ? `data-open="${u.application_id}"` : ""}>
       <b>${esc(u.app_company || u.company)}</b>${u.app_title || u.role ? ", " + esc(u.app_title || u.role) : ""}
       <div>${esc(verb)}. Email said “${esc(u.evidence || "")}”</div></button>
@@ -1377,6 +1380,7 @@ document.addEventListener("click", (e) => {
     state.status = await api("/api/status");
     renderAI();
     const b = [];
+    if (state.status.restart_needed) b.push("The app was updated. To finish, close the black Job Hunt window and double-click start.bat, then refresh this page.");
     if (!state.status.has_cv) b.push("Save your CV as data/cv.md in the project folder to get match scores.");
     $("#banners").innerHTML = b.map((t) => `<div class="banner">${esc(t)}</div>`).join("");
     if (!state.status.has_adzuna) {
