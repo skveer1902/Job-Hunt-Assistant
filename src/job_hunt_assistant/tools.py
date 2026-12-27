@@ -39,6 +39,7 @@ def place_of(location: str | None) -> str:
         return "Not listed"
     if re.search(r"\bremote\b", loc, re.I):
         return "Remote"
+    loc = re.sub(r"\s+\d{5}(-\d{4})?\b", "", loc)          # "CA 94022" -> "CA"
     parts = [p.strip() for p in loc.split(",") if p.strip()]
     last = parts[-1] if parts else loc
     if last.upper() in ("US", "USA", "UNITED STATES", "UNITED STATES OF AMERICA"):

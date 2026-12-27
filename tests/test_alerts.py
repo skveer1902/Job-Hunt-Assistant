@@ -250,6 +250,7 @@ def test_place_groups_locations():
     assert place_of("United States (Remote)") == "United States"
     assert place_of("Remote - US") == "Remote"
     assert place_of("") == "Not listed"
+    assert place_of("Los Altos, CA 94022") == "CA, US"
 
 
 def test_email_filters(tools):

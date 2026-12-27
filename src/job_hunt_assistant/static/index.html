@@ -923,9 +923,10 @@ const mail = { cfg: null, jobs: [], total: 0, hidden: 0, hasMore: false, showAll
 async function openEmail() {
   try { mail.cfg = await api("/api/email/settings"); } catch (err) { return toast(err.message, true); }
   renderEmail();
+  await loadEmailJobs();   // jobs already saved show even if Gmail needs signing in again
   if (mail.cfg.connected) {
     const stale = !mail.cfg.last_check || Date.now() - new Date(mail.cfg.last_check) > 6 * 3600e3;
-    if (stale) checkEmail(); else loadEmailJobs();
+    if (stale) checkEmail();
   }
 }
 
