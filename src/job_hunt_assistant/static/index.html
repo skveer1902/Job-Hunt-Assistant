@@ -213,7 +213,9 @@ label { display: block; color: var(--muted); font-size: 12.5px; margin: 10px 0 4
 /* email list */
 .mfilters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 4px 0 14px; }
 .mfilters label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
-.mfilters select { min-width: 150px; }
+.mfilters select { min-width: 170px; background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  border-radius: var(--radius-ctl); padding: 7px 10px; font: inherit; font-size: 14px; }
+.mfilters select:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .mfilters .clear { align-self: center; font-size: 13px; }
 .mlist { border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--panel); overflow: hidden; }
 .mrow { display: grid; grid-template-columns: 64px minmax(0, 2.4fr) minmax(0, 1.2fr) 92px auto; gap: 14px;
@@ -229,12 +231,12 @@ label { display: block; color: var(--muted); font-size: 12.5px; margin: 10px 0 4
 .mrow .c { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mrow .why { color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mrow .loc, .mrow .day { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mrow .acts { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
+.mrow .acts { display: flex; gap: 6px; justify-content: flex-end; align-items: center; grid-column: auto; margin-top: 0; flex-wrap: nowrap; }
 .mrow .acts .btn { padding: 5px 10px; font-size: 13px; white-space: nowrap; }
 @media (max-width: 820px) {
   .mrow { grid-template-columns: 56px minmax(0, 1fr); }
   .mrow .loc, .mrow .day { grid-column: 2; }
-  .mrow .acts { grid-column: 1 / -1; justify-content: flex-start; }
+  .mrow .acts { grid-column: 1 / -1; justify-content: flex-start; margin-top: 4px; }
   .mrow.head { display: none; }
 }
 .results { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
