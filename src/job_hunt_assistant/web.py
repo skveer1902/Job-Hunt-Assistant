@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .db import STATUSES
-from .errors import ConfigError, JobHuntError, NotFoundError
+from .errors import ConfigError, InvalidInputError, JobHuntError, NotFoundError
 from .tools import JobHuntTools
 
 log = logging.getLogger(__name__)
@@ -234,8 +234,12 @@ def create_app(tools: JobHuntTools, has_api_key: bool, profile_path: str = "data
         return tools.check_email()
 
     @app.get("/api/email/jobs")
-    def email_jobs(offset: int = 0, show_all: bool = False) -> dict[str, Any]:
-        return tools.email_jobs(offset, show_all)
+    def email_jobs(offset: int = 0, show_all: bool = False, priority: str = "", place: str = "",
+                   day: str = "", tz_offset: int = 0) -> dict[str, Any]:
+        if priority not in ("", "high", "medium", "low"):
+            raise InvalidInputError("Priority must be high, medium or low.")
+        return tools.email_jobs(offset, show_all, priority=priority, place=place[:80], day=day[:10],
+                                tz_offset_minutes=max(-840, min(840, tz_offset)))
 
     @app.post("/api/email/jobs/{job_id}/add")
     def add_email_job(job_id: int) -> dict[str, Any]:

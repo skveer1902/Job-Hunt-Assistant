@@ -24,6 +24,55 @@ from .tracking import classify, next_status, norm_company
 log = logging.getLogger(__name__)
 
 
+def priority_of(fit: int) -> str:
+    return "high" if fit >= 70 else "medium" if fit >= 50 else "low"
+
+
+US_STATES = set("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY "
+                "NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split())
+
+
+def place_of(location: str | None) -> str:
+    """Group a job's location for the filter: 'Remote', a country, or a US state."""
+    loc = re.sub(r"\([^)]*\)", "", location or "").strip()
+    if not loc:
+        return "Not listed"
+    if re.search(r"\bremote\b", loc, re.I):
+        return "Remote"
+    parts = [p.strip() for p in loc.split(",") if p.strip()]
+    last = parts[-1] if parts else loc
+    if last.upper() in ("US", "USA", "UNITED STATES", "UNITED STATES OF AMERICA"):
+        last = parts[-2] if len(parts) > 1 else "United States"
+    if last.upper() in US_STATES:
+        return f"{last.upper()}, US"
+    return last.title() if last.islower() or (last.isupper() and len(last) > 3) else last
+
+
+def local_day(iso: str | None, tz_offset_minutes: int) -> str | None:
+    if not iso:
+        return None
+    try:
+        when = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return (when.astimezone(timezone.utc) + timedelta(minutes=tz_offset_minutes)).date().isoformat()
+
+
+def email_facets(jobs: list[dict[str, Any]], tz_offset_minutes: int) -> dict[str, Any]:
+    """What the filters can offer, with counts, from every job still to review."""
+    from collections import Counter
+
+    places = Counter(place_of(j["location"]) for j in jobs)
+    days = Counter(d for d in (local_day(j["received_at"], tz_offset_minutes) for j in jobs) if d)
+    prio = Counter(priority_of(j["fit"]) for j in jobs)
+    return {"places": [{"value": p, "count": n} for p, n in
+                       sorted(places.items(), key=lambda kv: (kv[0] in ("Remote",) and -1 or 0, -kv[1], kv[0]))],
+            "days": [{"value": d, "count": n} for d, n in sorted(days.items(), reverse=True)],
+            "priorities": {k: prio.get(k, 0) for k in ("high", "medium", "low")}}
+
+
 class JobHuntTools:
     def __init__(
         self,
@@ -264,9 +313,46 @@ class JobHuntTools:
         log.info("Checked %s alert emails: %s jobs, %s new", emails, found, new)
         return {"emails_read": emails, "jobs_found": found, "new_jobs": new}
 
-    def email_jobs(self, offset: int = 0, show_all: bool = False) -> dict[str, Any]:
-        min_fit = 0 if show_all else self.store.get_setting("email.min_fit", 40)
-        return self.store.list_email_jobs(min_fit=min_fit, offset=offset)
+    def email_jobs(self, offset: int = 0, show_all: bool = False, priority: str = "",
+                   place: str = "", day: str = "", tz_offset_minutes: int = 0,
+                   limit: int = 20) -> dict[str, Any]:
+        """Jobs from alert emails, best fit first, with optional filters:
+        priority (high / medium / low), place (as listed in `facets`), and day
+        (today / yesterday / week / YYYY-MM-DD, in the user's timezone)."""
+        if not (priority or place or day):
+            min_fit = 0 if show_all else self.store.get_setting("email.min_fit", 40)
+            result = self.store.list_email_jobs(min_fit=min_fit, offset=offset, limit=limit)
+            result["facets"] = email_facets(self.store.list_email_jobs(limit=10_000)["jobs"], tz_offset_minutes)
+            return result
+        everything = self.store.list_email_jobs(limit=10_000)["jobs"]
+        min_fit = 0 if (show_all or priority) else self.store.get_setting("email.min_fit", 40)
+        today = (datetime.now(timezone.utc) + timedelta(minutes=tz_offset_minutes)).date()
+
+        def keep(j: dict[str, Any]) -> bool:
+            if j["fit"] < min_fit or (priority and priority_of(j["fit"]) != priority):
+                return False
+            if place and place_of(j["location"]) != place:
+                return False
+            if day:
+                d = local_day(j["received_at"], tz_offset_minutes)
+                if d is None:
+                    return False
+                if day == "today" and d != today.isoformat():
+                    return False
+                if day == "yesterday" and d != (today - timedelta(days=1)).isoformat():
+                    return False
+                if day == "week" and d < (today - timedelta(days=6)).isoformat():
+                    return False
+                if day not in ("today", "yesterday", "week") and d != day:
+                    return False
+            return True
+
+        kept = [j for j in everything if keep(j)]
+        hidden = sum(1 for j in everything if j["fit"] < min_fit)
+        offset = max(0, offset)
+        return {"jobs": kept[offset: offset + limit], "total": len(kept), "hidden": hidden if not priority else 0,
+                "offset": offset, "has_more": offset + limit < len(kept),
+                "facets": email_facets(everything, tz_offset_minutes)}
 
     def add_email_job(self, job_id: int, status: str = "saved") -> dict[str, Any]:
         j = self.store.get_email_job(job_id)

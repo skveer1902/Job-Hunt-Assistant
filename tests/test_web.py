@@ -160,3 +160,8 @@ def test_ai_endpoints(client, tools):
     assert client.put("/api/ai", json={"provider": "claude"}).json()["current"] == "claude"
     assert client.get("/api/status").json()["has_api_key"] is False      # Claude has no key here
     assert client.put("/api/ai", json={"provider": "gpt"}).status_code == 400
+
+
+def test_email_jobs_rejects_unknown_priority(client):
+    assert client.get("/api/email/jobs?priority=urgent").status_code == 400
+    assert client.get("/api/email/jobs?priority=high&place=Remote&day=today&tz_offset=-300").status_code == 200

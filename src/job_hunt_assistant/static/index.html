@@ -210,6 +210,33 @@ label { display: block; color: var(--muted); font-size: 12.5px; margin: 10px 0 4
 .results-head { display: flex; justify-content: space-between; align-items: baseline; margin: 26px 0 12px;
   flex-wrap: wrap; gap: 8px; }
 .results-head h2 { margin: 0; font-size: 18px; }
+/* email list */
+.mfilters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 4px 0 14px; }
+.mfilters label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.mfilters select { min-width: 150px; }
+.mfilters .clear { align-self: center; font-size: 13px; }
+.mlist { border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--panel); overflow: hidden; }
+.mrow { display: grid; grid-template-columns: 64px minmax(0, 2.4fr) minmax(0, 1.2fr) 92px auto; gap: 14px;
+  align-items: center; padding: 10px 14px; border-top: 1px solid var(--line-soft); }
+.mrow:first-child { border-top: 0; }
+.mrow:hover { background: var(--card); }
+.mrow.head { color: var(--faint); font-size: 12px; padding-block: 8px; background: var(--card); }
+.mrow.head:hover { background: var(--card); }
+.prio { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.prio::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.prio.high { color: var(--good); } .prio.medium { color: var(--mid); } .prio.low { color: var(--low); }
+.mrow .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mrow .c { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mrow .why { color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mrow .loc, .mrow .day { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mrow .acts { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
+.mrow .acts .btn { padding: 5px 10px; font-size: 13px; white-space: nowrap; }
+@media (max-width: 820px) {
+  .mrow { grid-template-columns: 56px minmax(0, 1fr); }
+  .mrow .loc, .mrow .day { grid-column: 2; }
+  .mrow .acts { grid-column: 1 / -1; justify-content: flex-start; }
+  .mrow.head { display: none; }
+}
 .results { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .result { cursor: default; border-left-color: var(--line); }
 .result:hover { background: var(--card); }
@@ -988,29 +1015,71 @@ async function checkEmail() {
   finally { mail.busy = false; const b = $("#checkBtn"); if (b) { b.disabled = false; b.textContent = "Check my email"; } }
 }
 
+mail.f = { priority: "", place: "", day: "" };
 async function loadEmailJobs(append = false) {
   try {
-    const r = await api(`/api/email/jobs?offset=${append ? mail.jobs.length : 0}&show_all=${mail.showAll}`);
+    const q = new URLSearchParams({ offset: append ? mail.jobs.length : 0, show_all: mail.showAll,
+      tz_offset: -new Date().getTimezoneOffset(), ...mail.f });
+    const r = await api(`/api/email/jobs?${q}`);
     mail.jobs = append ? mail.jobs.concat(r.jobs) : r.jobs;
-    Object.assign(mail, { total: r.total, hidden: r.hidden, hasMore: r.has_more });
+    Object.assign(mail, { total: r.total, hidden: r.hidden, hasMore: r.has_more, facets: r.facets });
     renderEmailJobs(append ? r.jobs.length : 0);
   } catch (err) { toast(err.message, true); }
 }
 
-function emailCard(j) {
-  const url = safeUrl(j.url);
-  return `<article class="card result" data-ej="${j.id}">
-    <div class="company">${esc(j.company)}</div>
-    <div class="title">${esc(j.title)}</div>
-    ${ring(j.fit)}
-    <div class="meta">${esc(j.location || "")}${j.received_at ? `${j.location ? ", " : ""}emailed ${ago(j.received_at)}` : ""}</div>
-    <div class="reason">${esc(j.reasons.join("; "))}${j.times_seen > 1 ? `. In ${j.times_seen} alerts` : ""}</div>
-    <div class="acts">
+const PRIO = { high: "High", medium: "Medium", low: "Low" };
+const prioOf = (fit) => (fit >= 70 ? "high" : fit >= 50 ? "medium" : "low");
+const localISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+function dayLabel(iso) {
+  const today = new Date(), y = new Date(); y.setDate(today.getDate() - 1);
+  if (iso === localISO(today)) return "Today";
+  if (iso === localISO(y)) return "Yesterday";
+  return new Date(iso + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+function emailRow(j) {
+  const url = safeUrl(j.url), p = prioOf(j.fit);
+  const day = j.received_at ? dayLabel(localISO(new Date(j.received_at))) : "";
+  return `<div class="mrow result" data-ej="${j.id}">
+    <span class="prio ${p}" title="${PRIO[p]} priority: ${j.fit}% rough fit">${j.fit}</span>
+    <div style="min-width:0">
+      <div class="t">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="job-link" data-title="${esc(j.title)}" data-company="${esc(j.company)}">${esc(j.title)}</a>` : esc(j.title)}</div>
+      <div class="c">${esc(j.company)} <span class="src">${esc(j.source)}</span></div>
+      <div class="why">${esc(j.reasons.join("; "))}${j.times_seen > 1 ? `. In ${j.times_seen} alerts` : ""}</div>
+    </div>
+    <span class="loc" title="${esc(j.location || "")}">${esc(j.location || "Not listed")}</span>
+    <span class="day" title="${j.received_at ? esc(new Date(j.received_at).toLocaleString()) : ""}">${esc(day)}</span>
+    <span class="acts">
       <button class="btn" data-ej-add="${j.id}">Add to board</button>
       <button class="btn ghost" data-ej-dis="${j.id}">Not for me</button>
-      ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="job-link" data-title="${esc(j.title)}" data-company="${esc(j.company)}">View job</a>` : ""}
-      <span class="src">${esc(j.source)}</span>
-    </div></article>`;
+    </span></div>`;
+}
+
+function emailFilters() {
+  const f = mail.facets || { places: [], days: [], priorities: {} }, cur = mail.f;
+  const opt = (v, label, sel) => `<option value="${esc(v)}" ${sel === v ? "selected" : ""}>${esc(label)}</option>`;
+  const pc = f.priorities || {};
+  const days = f.days || [];
+  const inDays = (v) => days.some((d) => d.value === v);
+  return `<form class="mfilters" id="mFilters">
+    <label>Priority<select id="fPrio">
+      ${opt("", "All priorities", cur.priority)}
+      ${["high", "medium", "low"].map((k) => opt(k, `${PRIO[k]} (${k === "high" ? "70+" : k === "medium" ? "50-69" : "under 50"}) · ${pc[k] || 0}`, cur.priority)).join("")}
+    </select></label>
+    <label>Location<select id="fPlace">
+      ${opt("", "Any location", cur.place)}
+      ${(f.places || []).map((pl) => opt(pl.value, `${pl.value} · ${pl.count}`, cur.place)).join("")}
+      ${cur.place && !(f.places || []).some((pl) => pl.value === cur.place) ? opt(cur.place, cur.place, cur.place) : ""}
+    </select></label>
+    <label>Day emailed<select id="fDay">
+      ${opt("", "Any day", cur.day)}
+      ${opt("today", "Today", cur.day)}
+      ${opt("yesterday", "Yesterday", cur.day)}
+      ${opt("week", "Last 7 days", cur.day)}
+      ${days.map((d) => opt(d.value, `${dayLabel(d.value)} · ${d.count}`, cur.day)).join("")}
+      ${cur.day && !["today", "yesterday", "week"].includes(cur.day) && !inDays(cur.day) ? opt(cur.day, cur.day, cur.day) : ""}
+    </select></label>
+    ${cur.priority || cur.place || cur.day ? `<a href="#" class="clear" id="fClear">Clear filters</a>` : ""}
+  </form>`;
 }
 
 function renderEmailJobs(justAdded = 0) {
@@ -1018,19 +1087,28 @@ function renderEmailJobs(justAdded = 0) {
   const hiddenNote = !mail.showAll && mail.hidden
     ? `${mail.hidden} lower-fit ${mail.hidden === 1 ? "job is" : "jobs are"} hidden. <a href="#" id="showAllLink">Show them</a>`
     : mail.showAll ? `<a href="#" id="showAllLink">Hide lower-fit jobs</a>` : "";
+  const filtering = mail.f.priority || mail.f.place || mail.f.day;
   if (!mail.total) {
-    el.innerHTML = `<div class="results-head"><h2>No jobs to review</h2></div>
-      <div class="empty-find">${mail.cfg.last_check ? "You've reviewed everything from your recent alerts." : "Click Check my email to read your job alerts."}
-      ${hiddenNote ? "<br><br>" + hiddenNote : ""}</div>`;
+    el.innerHTML = `<div class="results-head"><h2>${filtering ? "No jobs match these filters" : "No jobs to review"}</h2></div>
+      ${filtering ? emailFilters() : ""}
+      <div class="empty-find">${filtering ? "Try another priority, location or day, or clear the filters." : mail.cfg.last_check ? "You've reviewed everything from your recent alerts." : "Click Check my email to read your job alerts."}
+      ${hiddenNote && !filtering ? "<br><br>" + hiddenNote : ""}</div>`;
   } else {
     el.innerHTML = `<div class="results-head"><h2>Best fits from your job alerts</h2>
         <span class="hint num">Showing ${mail.jobs.length} of ${mail.total}</span></div>
-      <div class="results">${mail.jobs.map(emailCard).join("")}</div>
+      ${emailFilters()}
+      <div class="mlist"><div class="mrow head"><span>Priority</span><span>Job</span><span>Location</span><span>Emailed</span><span></span></div>
+        ${mail.jobs.map(emailRow).join("")}</div>
       <div class="more-row">${mail.hasMore ? `<button class="btn" id="emailMore">Show 20 more</button>` : `<span class="hint">That's every match.</span>`}</div>
       <div class="note">${hiddenNote}</div>
       <div class="note">Alert emails only include the title, company and location, so these fits are rougher than the full CV match. Add a job to your board, then paste its description to get a full score.</div>`;
   }
   $("#showAllLink")?.addEventListener("click", (e) => { e.preventDefault(); mail.showAll = !mail.showAll; loadEmailJobs(); });
+  const setF = (k) => (e) => { mail.f[k] = e.target.value; loadEmailJobs(); };
+  $("#fPrio")?.addEventListener("change", setF("priority"));
+  $("#fPlace")?.addEventListener("change", setF("place"));
+  $("#fDay")?.addEventListener("change", setF("day"));
+  $("#fClear")?.addEventListener("click", (e) => { e.preventDefault(); mail.f = { priority: "", place: "", day: "" }; loadEmailJobs(); });
   $("#emailMore")?.addEventListener("click", (e) => { e.target.disabled = true; e.target.innerHTML = `<span class="spin"></span>Loading`; loadEmailJobs(true); });
   el.querySelectorAll("[data-ej-add]").forEach((b) => (b.onclick = () => emailAction(b, "add")));
   el.querySelectorAll("[data-ej-dis]").forEach((b) => (b.onclick = () => emailAction(b, "dismiss")));

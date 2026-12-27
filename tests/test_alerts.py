@@ -229,3 +229,47 @@ def test_not_connected_message(tools, tmp_path):
         tools.check_email()
     with pytest.raises(ConfigError, match="isn't set up yet"):
         tools.gmail.connect()
+
+
+# ---------- filters on the From email page ----------
+from datetime import datetime, timedelta, timezone as _tz
+
+from job_hunt_assistant.tools import place_of
+
+
+def _seed(store, rows):
+    for i, (fit, loc, when) in enumerate(rows):
+        store.upsert_email_job({"key": f"k{i}", "source": "linkedin", "title": f"Engineer {i}", "company": f"Co {i}",
+                                "location": loc, "fit": fit, "reasons": []}, when)
+
+
+def test_place_groups_locations():
+    assert place_of("Amsterdam, North Holland, Netherlands") == "Netherlands"
+    assert place_of("Charlotte, NC") == "NC, US"
+    assert place_of("Raleigh, NC, United States") == "NC, US"
+    assert place_of("United States (Remote)") == "United States"
+    assert place_of("Remote - US") == "Remote"
+    assert place_of("") == "Not listed"
+
+
+def test_email_filters(tools):
+    now = datetime.now(_tz.utc)
+    _seed(tools.store, [
+        (85, "Amsterdam, Netherlands", now.isoformat()),
+        (60, "Charlotte, NC", now.isoformat()),
+        (45, "Remote", (now - timedelta(days=1)).isoformat()),
+        (90, "Rotterdam, Netherlands", (now - timedelta(days=3)).isoformat()),
+    ])
+    def titles(**kw):
+        return sorted(j["location"] for j in tools.email_jobs(**kw)["jobs"])
+
+    assert titles(priority="high") == ["Amsterdam, Netherlands", "Rotterdam, Netherlands"]
+    assert titles(priority="low") == ["Remote"]                  # low shows even below the min-fit cut-off
+    assert titles(place="Netherlands", day="today") == ["Amsterdam, Netherlands"]
+    assert titles(day="yesterday") == ["Remote"]
+    assert titles(day="yesterday", priority="low") == ["Remote"]
+    assert len(titles(day="week")) == 4
+    facets = tools.email_jobs()["facets"]
+    assert {"value": "Netherlands", "count": 2} in facets["places"]
+    assert facets["places"][0]["value"] == "Remote"
+    assert facets["priorities"] == {"high": 2, "medium": 1, "low": 1}
