@@ -948,12 +948,14 @@ function renderEmail() {
   if (!c.connected) {
     el.innerHTML = `<div class="setup"><h2>Connect your Gmail</h2>
       <div class="hint">Google's sign-in page opens in a new tab. The app asks for read-only access and only reads job alert emails.</div>
-      <div class="actions" style="justify-content:flex-start"><button class="btn primary" id="connectBtn">Connect Gmail</button></div></div>`;
+      <div class="actions" style="justify-content:flex-start"><button class="btn primary" id="connectBtn">Connect Gmail</button></div></div>
+      <div id="emailResults"></div>`;
     $("#connectBtn").onclick = async (e) => {
       e.target.disabled = true; e.target.innerHTML = `<span class="spin"></span>Waiting for Google sign-in`;
       try { mail.cfg = await api("/api/email/connect", { method: "POST" }); toast("Gmail connected"); renderEmail(); checkEmail(); }
       catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = "Connect Gmail"; }
     };
+    if (mail.jobs.length || mail.total) renderEmailJobs();
     return;
   }
   const roles = c.roles.length ? c.roles : c.suggested_roles;
@@ -1092,7 +1094,7 @@ function renderEmailJobs(justAdded = 0) {
   if (!mail.total) {
     el.innerHTML = `<div class="results-head"><h2>${filtering ? "No jobs match these filters" : "No jobs to review"}</h2></div>
       ${filtering ? emailFilters() : ""}
-      <div class="empty-find">${filtering ? "Try another priority, location or day, or clear the filters." : mail.cfg.last_check ? "You've reviewed everything from your recent alerts." : "Click Check my email to read your job alerts."}
+      <div class="empty-find">${filtering ? "Try another priority, location or day, or clear the filters." : !mail.cfg.connected ? "Connect Gmail above to read your job alerts." : mail.cfg.last_check ? "You've reviewed everything from your recent alerts." : "Click Check my email to read your job alerts."}
       ${hiddenNote && !filtering ? "<br><br>" + hiddenNote : ""}</div>`;
   } else {
     el.innerHTML = `<div class="results-head"><h2>Best fits from your job alerts</h2>
